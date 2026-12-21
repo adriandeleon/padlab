@@ -177,6 +177,9 @@
                                 <buildArg>-H:+UnlockExperimentalVMOptions</buildArg>
                                 <buildArg>-H:+ForeignAPISupport</buildArg>
                                 <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
+                                <!-- Folds SdlLinkage.STATIC at build time, so builds without
+                                     -Dpadlab.sdl.static=true drop the linked-in SDL code -->
+                                <buildArg>--initialize-at-build-time=dev.padlab.sdl.SdlLinkage</buildArg>
                             </buildArgs>
                         </configuration>
                     </plugin>
@@ -202,9 +205,8 @@
                             <configuration>
                                 <buildArgs combine.children="append">
                                     <buildArg>-Dpadlab.sdl.static=true</buildArg>
-                                    <buildArg>--initialize-at-build-time=dev.padlab.sdl.SdlLinkage</buildArg>
-                                    <buildArg>-H:CLibraryPath=${project.basedir}/build/sdl3/lib</buildArg>
-                                    <!-- appended after -lpadlab_sdl, so the table's references resolve here -->
+                                    <!-- The address table first, then the SDL3 it references -->
+                                    <buildArg>-H:NativeLinkerOption=${project.basedir}/build/sdl3/lib/libpadlab_sdl.a</buildArg>
                                     <buildArg>-H:NativeLinkerOption=${project.basedir}/build/sdl3/lib/libSDL3.a</buildArg>
                                 </buildArgs>
                             </configuration>
