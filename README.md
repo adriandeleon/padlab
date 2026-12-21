@@ -81,6 +81,26 @@ in `src/main/resources/META-INF/native-image/dev.padlab/padlab/reachability-meta
 macOS and Windows native builds are set up to load SDL3 dynamically for now; linking
 it in there needs the same static build plus each platform's linker flags.
 
+## CI and releases
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) builds the native app on
+Linux (x64), macOS (Apple Silicon) and Windows (x64) for every push to `main` and every
+pull request, and uploads `padlab-<platform>` archives as workflow artifacts. Each
+archive holds the executable, LICENSE, THIRD-PARTY-NOTICES.md and this README; the
+macOS and Windows ones also include the SDL3 library next to the executable.
+
+To publish a release, push a version tag:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow then attaches the three archives to a GitHub release for that tag.
+
+The macOS build is not signed or notarized, so macOS blocks it on first launch:
+right-click → Open, or run `xattr -d com.apple.quarantine padlab`.
+
 The startup warning `Unsupported JavaFX configuration: classes were loaded from
 'unnamed module'` is expected when JavaFX runs from the class path, and is harmless.
 
