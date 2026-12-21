@@ -43,6 +43,9 @@ public final class PadLabApp extends Application {
 
     private static final String MONO = "-fx-font-family: monospace;";
     private static final long DRIFT_TEST_NANOS = 3_000_000_000L;
+    private static final long RATE_TEST_NANOS = 4_000_000_000L;
+    /** Below this reach in some direction, the stick falls short of full travel there. */
+    private static final double SHORT_REACH = 0.97;
 
     private record PadItem(int id, String name) {
         @Override
@@ -66,12 +69,20 @@ public final class PadLabApp extends Application {
     private final Label triggerReadout = mono();
     private final Label driftResult = new Label("Let go of both sticks, then start the test.");
     private final Label rumbleResult = new Label();
+    private final Button circularityButton = new Button();
+    private final Label circularityResult = new Label("Rotate each stick around its edge to trace its outer range.");
+    private final Button rateButton = new Button("Measure polling rate (4 s)");
+    private final Label rateResult = new Label("Keep both sticks moving in circles while it measures.");
     private final Slider lowMotor = new Slider(0, 1, 0.6);
     private final Slider highMotor = new Slider(0, 1, 0.6);
 
     private double peakL, peakR;
     private long driftEnds;          // 0 when no test is running
     private double driftMaxL, driftMaxR;
+    private final CircularityTest circleL = new CircularityTest();
+    private final CircularityTest circleR = new CircularityTest();
+    private boolean circularityRunning;
+    private boolean rateRunning;
     private Integer lastSelectedId;
 
     @Override
@@ -171,6 +182,10 @@ public final class PadLabApp extends Application {
                 new SeparatorMenuItem(),
                 item("Test for stick drift", new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN),
                         this::startDriftTest),
+                item("Test stick circularity", new KeyCodeCombination(KeyCode.T, KeyCombination.SHORTCUT_DOWN),
+                        this::toggleCircularityTest),
+                item("Measure polling rate", new KeyCodeCombination(KeyCode.P, KeyCombination.SHORTCUT_DOWN),
+                        this::measurePollingRate),
                 item("Reset trigger peaks", null, this::resetPeaks));
 
         CheckMenuItem onTop = new CheckMenuItem("Always on top");
@@ -208,6 +223,14 @@ public final class PadLabApp extends Application {
         driftButton.setOnAction(e -> startDriftTest());
         driftResult.setWrapText(true);
 
+        circularityButton.setOnAction(e -> toggleCircularityTest());
+        circularityResult.setWrapText(true);
+        updateCircularityButton();
+
+        // Polling rate
+        rateButton.setOnAction(e -> measurePollingRate());
+        rateResult.setWrapText(true);
+
         // Triggers
         Button resetPeaks = new Button("Reset peaks");
         resetPeaks.getStyleClass().add(Styles.SMALL);
@@ -223,6 +246,9 @@ public final class PadLabApp extends Application {
 
         VBox panel = new VBox(10,
                 heading("Sticks"), dzRow, leftReadout, rightReadout, driftButton, driftResult,
+                circularityButton, circularityResult,
+                new Separator(),
+                heading("Polling rate"), rateButton, rateResult,
                 new Separator(),
                 heading("Triggers"), triggerReadout, resetPeaks,
                 new Separator(),
@@ -244,6 +270,103 @@ public final class PadLabApp extends Application {
         driftEnds = System.nanoTime() + DRIFT_TEST_NANOS;
         driftResult.setText("Testing… don't touch the sticks.");
         driftResult.getStyleClass().removeAll(Styles.SUCCESS, Styles.WARNING, Styles.DANGER);
+    }
+
+    private void toggleCircularityTest() {
+        if (service == null) return;
+        if (circularityRunning) {
+            circularityRunning = false;
+            showCircularity();
+        } else {
+            circleL.clear();
+            circleR.clear();
+            circularityRunning = true;
+            setResultStyle(circularityResult, null);
+        }
+        updateCircularityButton();
+    }
+
+    private void updateCircularityButton() {
+        circularityButton.setText(circularityRunning ? "Finish circularity test" : "Test stick circularity");
+        circularityButton.getStyleClass().remove(Styles.ACCENT);
+        if (circularityRunning) circularityButton.getStyleClass().add(Styles.ACCENT);
+    }
+
+    /** Live progress while the test runs, the verdict once it is finished. */
+    private void showCircularity() {
+        if (circularityRunning) {
+            circularityResult.setText(String.format(
+                    "Rotate both sticks slowly around their edges, a few times each.%n"
+                            + "Directions covered: left %.0f%%, right %.0f%%",
+                    circleL.coverage() * 100, circleR.coverage() * 100));
+            return;
+        }
+        String left = circularityLine("Left", circleL);
+        String right = circularityLine("Right", circleR);
+        if (left == null && right == null) {
+            circularityResult.setText("No stick reached its edge. Push each stick all the way out and rotate it.");
+            setResultStyle(circularityResult, Styles.WARNING);
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        if (left != null) text.append(left);
+        if (right != null) text.append(text.isEmpty() ? "" : "\n").append(right);
+        boolean partial = circleL.coverage() < 1 || circleR.coverage() < 1;
+        boolean short_ = (left != null && circleL.minReach() < SHORT_REACH)
+                || (right != null && circleR.minReach() < SHORT_REACH);
+        if (short_) {
+            text.append("\nFalls short of full travel in some directions, so games may not register a full tilt there.");
+        }
+        if (partial) {
+            text.append("\nSome directions were not covered; rotate the stick all the way around for a complete result.");
+        }
+        text.append("\nAverage error: how far the outline strays from a perfect circle (0% is perfect).");
+        circularityResult.setText(text.toString());
+        setResultStyle(circularityResult, short_ ? Styles.WARNING : Styles.SUCCESS);
+    }
+
+    private static String circularityLine(String name, CircularityTest t) {
+        if (t.coverage() == 0) return null;
+        long min = Math.round(t.minReach() * 100), max = Math.round(t.maxReach() * 100);
+        String reach = min == max ? min + "%" : min + "–" + max + "%";
+        return String.format("%s: average error %.1f%%, reach %s, %.0f%% of directions",
+                name, t.averageError() * 100, reach, t.coverage() * 100);
+    }
+
+    private void measurePollingRate() {
+        if (service == null || rateRunning) return;
+        PadItem sel = picker.getValue();
+        if (sel == null) {
+            rateResult.setText("No controller selected.");
+            return;
+        }
+        rateRunning = true;
+        rateButton.setDisable(true);
+        rateResult.setText("Measuring… keep both sticks moving in circles.");
+        setResultStyle(rateResult, null);
+        service.measurePollingRate(sel.id(), RATE_TEST_NANOS, r -> Platform.runLater(() -> showPollingRate(r)));
+    }
+
+    private void showPollingRate(PollingRate r) {
+        rateRunning = false;
+        rateButton.setDisable(false);
+        if (r == null) {
+            rateResult.setText("The controller disconnected during the measurement.");
+            setResultStyle(rateResult, Styles.DANGER);
+        } else if (!r.usable()) {
+            rateResult.setText("Not enough input to measure. Keep the sticks moving for the whole 4 seconds.");
+            setResultStyle(rateResult, Styles.WARNING);
+        } else {
+            rateResult.setText(String.format(
+                    "%.0f Hz: a report every %.2f ms%nRange %.2f–%.2f ms, jitter %.2f ms, %d reports",
+                    r.hz(), r.medianMs(), r.minMs(), r.maxMs(), r.jitterMs(), r.reports()));
+            setResultStyle(rateResult, Styles.SUCCESS);
+        }
+    }
+
+    private static void setResultStyle(Label label, String style) {
+        label.getStyleClass().removeAll(Styles.SUCCESS, Styles.WARNING, Styles.DANGER);
+        if (style != null) label.getStyleClass().add(style);
     }
 
     private void resetPeaks() {
@@ -292,6 +415,11 @@ public final class PadLabApp extends Application {
             lastSelectedId = sel == null ? null : sel.id();
             peakL = peakR = 0;
             rumbleResult.setText("");
+            circleL.clear();
+            circleR.clear();
+            if (circularityRunning) toggleCircularityTest();
+            circularityResult.setText("Rotate each stick around its edge to trace its outer range.");
+            setResultStyle(circularityResult, null);
         }
 
         if (s == null) {
@@ -307,7 +435,14 @@ public final class PadLabApp extends Application {
 
         peakL = Math.max(peakL, s.axis(LEFT_TRIGGER));
         peakR = Math.max(peakR, s.axis(RIGHT_TRIGGER));
-        view.draw(s, deadzone.getValue(), peakL, peakR);
+        if (circularityRunning) {
+            circleL.add(s.axis(LEFT_X), s.axis(LEFT_Y));
+            circleR.add(s.axis(RIGHT_X), s.axis(RIGHT_Y));
+            showCircularity();
+        }
+        boolean traced = circularityRunning || circleL.coverage() > 0 || circleR.coverage() > 0;
+        view.draw(s, deadzone.getValue(), peakL, peakR,
+                traced ? circleL.reach() : null, traced ? circleR.reach() : null);
 
         double magL = Math.hypot(s.axis(LEFT_X), s.axis(LEFT_Y));
         double magR = Math.hypot(s.axis(RIGHT_X), s.axis(RIGHT_Y));

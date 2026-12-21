@@ -4,6 +4,7 @@ import dev.padlab.sdl.Sdl3;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -23,6 +24,12 @@ public final class GamepadService implements AutoCloseable {
 
     private static final long POLL_NANOS = TimeUnit.SECONDS.toNanos(1) / 250;   // 250 Hz
     private static final long POWER_NANOS = TimeUnit.SECONDS.toNanos(2);
+    /** Loop period while measuring the polling rate, so read-time timestamps stay close to arrival. */
+    private static final long FAST_POLL_NANOS = TimeUnit.MICROSECONDS.toNanos(250);
+
+    // SDL_EventType values for gamepad input, and offsets into SDL_Event
+    private static final int EVENT_GAMEPAD_AXIS_MOTION = 0x650, EVENT_GAMEPAD_BUTTON_UP = 0x652;
+    private static final long EVENT_TIMESTAMP = 8, EVENT_WHICH = 16;
 
     private final Sdl3 sdl;
     private final Thread thread;
@@ -31,6 +38,13 @@ public final class GamepadService implements AutoCloseable {
     private final Map<Integer, int[]> power = new LinkedHashMap<>();          // poller thread only
     private volatile List<GamepadState> snapshot = List.of();
     private volatile boolean running = true;
+
+    // Polling-rate measurement; poller thread only
+    private int rateId = -1;                       // -1 when no measurement is running
+    private long rateEnds;
+    private final long[] rateTimes = new long[1 << 16];
+    private int rateCount;
+    private Consumer<PollingRate> rateDone;
 
     private GamepadService(Sdl3 sdl) {
         this.sdl = sdl;
@@ -122,6 +136,21 @@ public final class GamepadService implements AutoCloseable {
         });
     }
 
+    /**
+     * Measures how often the controller sends input reports, from the timestamps of its
+     * input events. The sticks must keep moving, because SDL only sends events for changes.
+     * {@code onDone} is called on the poller thread with the result, or with null if the
+     * controller disconnected. Starting a new measurement replaces one in progress.
+     */
+    public void measurePollingRate(int id, long durationNanos, Consumer<PollingRate> onDone) {
+        commands.add(() -> {
+            rateId = id;
+            rateEnds = System.nanoTime() + durationNanos;
+            rateCount = 0;
+            rateDone = onDone;
+        });
+    }
+
     private static int scale(double v) {
         return (int) Math.round(Math.clamp(v, 0, 1) * 65535);
     }
@@ -138,6 +167,7 @@ public final class GamepadService implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment event = arena.allocate(Sdl3.EVENT_SIZE, 8);
             long nextPower = 0;
+            long nextFrame = 0;
             while (running) {
                 long start = System.nanoTime();
 
@@ -147,18 +177,23 @@ public final class GamepadService implements AutoCloseable {
                 }
 
                 // Drain the event queue: this pumps SDL's device and input handling.
-                // We read state directly below, so the events themselves are not needed.
+                // State is read directly below; events only matter for their timestamps.
                 while (sdl.pollEvent(event)) {
-                    // discard
+                    if (rateId >= 0) recordRateEvent(event);
                 }
                 sdl.updateGamepads();
 
-                syncConnected();
-                boolean refreshPower = start >= nextPower;
-                if (refreshPower) nextPower = start + POWER_NANOS;
-                snapshot = readAll(refreshPower);
+                if (start >= nextFrame) {
+                    nextFrame = start + POLL_NANOS;
+                    syncConnected();
+                    boolean refreshPower = start >= nextPower;
+                    if (refreshPower) nextPower = start + POWER_NANOS;
+                    snapshot = readAll(refreshPower);
+                }
+                if (rateId >= 0) checkRateDone(start);
 
-                long sleep = POLL_NANOS - (System.nanoTime() - start);
+                long sleep = (rateId >= 0 ? Math.min(nextFrame, start + FAST_POLL_NANOS) : nextFrame)
+                        - System.nanoTime();
                 if (sleep > 0) {
                     try {
                         TimeUnit.NANOSECONDS.sleep(sleep);
@@ -172,6 +207,26 @@ public final class GamepadService implements AutoCloseable {
             open.clear();
             sdl.quit();
         }
+    }
+
+    private void recordRateEvent(MemorySegment event) {
+        int type = event.get(ValueLayout.JAVA_INT, 0);
+        if (type < EVENT_GAMEPAD_AXIS_MOTION || type > EVENT_GAMEPAD_BUTTON_UP) return;
+        if (event.get(ValueLayout.JAVA_INT, EVENT_WHICH) != rateId) return;
+        long ts = event.get(ValueLayout.JAVA_LONG, EVENT_TIMESTAMP);
+        // Events from one report share a timestamp: count the report once.
+        if (rateCount > 0 && rateTimes[rateCount - 1] == ts) return;
+        if (rateCount < rateTimes.length) rateTimes[rateCount++] = ts;
+    }
+
+    private void checkRateDone(long now) {
+        boolean gone = !open.containsKey(rateId);
+        if (!gone && now < rateEnds) return;
+        Consumer<PollingRate> done = rateDone;
+        PollingRate result = gone ? null : PollingRate.from(rateTimes, rateCount);
+        rateId = -1;
+        rateDone = null;
+        done.accept(result);
     }
 
     private void syncConnected() {

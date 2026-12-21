@@ -23,6 +23,10 @@ public final class ControllerView {
     private static final Color MUTED = Color.web("#7d8590");
     private static final Color ACCENT = Color.web("#2f81f7");
     private static final Color WARN = Color.web("#d29922");
+    private static final Color TRACE = Color.web("#3fb950");
+
+    // Stick centres and radius; the circularity trace is drawn on the same scale
+    private static final double LSX = 215, LSY = 170, RSX = 435, RSY = 295, STICK_R = 52;
 
     private final Canvas canvas = new Canvas(W, H);
 
@@ -47,8 +51,10 @@ public final class ControllerView {
      * @param deadzone fraction of the stick's travel (0..1) treated as centred
      * @param peakL    highest left trigger value seen, 0..1
      * @param peakR    highest right trigger value seen, 0..1
+     * @param traceL   circularity reach per direction for the left stick (see {@link CircularityTest#reach()}), or null
+     * @param traceR   the same for the right stick, or null
      */
-    public void draw(GamepadState s, double deadzone, double peakL, double peakR) {
+    public void draw(GamepadState s, double deadzone, double peakL, double peakR, double[] traceL, double[] traceR) {
         GraphicsContext g = canvas.getGraphicsContext2D();
         g.clearRect(0, 0, W, H);
         g.setTextAlign(TextAlignment.CENTER);
@@ -68,8 +74,8 @@ public final class ControllerView {
         trigger(g, W - 30 - 26, s.axis(RIGHT_TRIGGER), peakR, s.isNintendo() ? "ZR" : s.isPlayStation() ? "R2" : "RT");
 
         // Sticks
-        stick(g, 215, 170, s.axis(LEFT_X), s.axis(LEFT_Y), s.pressed(LEFT_STICK), deadzone);
-        stick(g, 435, 295, s.axis(RIGHT_X), s.axis(RIGHT_Y), s.pressed(RIGHT_STICK), deadzone);
+        stick(g, LSX, LSY, s.axis(LEFT_X), s.axis(LEFT_Y), s.pressed(LEFT_STICK), deadzone);
+        stick(g, RSX, RSY, s.axis(RIGHT_X), s.axis(RIGHT_Y), s.pressed(RIGHT_STICK), deadzone);
 
         // D-pad
         double dx = 290, dy = 295, a = 24;
@@ -103,13 +109,37 @@ public final class ControllerView {
         pad(g, 401, 352, 34, 16, s.pressed(RIGHT_PADDLE2), "");
         pad(g, 441, 352, 34, 16, s.pressed(RIGHT_PADDLE1), "");
         label(g, 360, 360, "paddles");
+
+        // Circularity traces last, so nothing covers the parts that reach past the stick ring
+        trace(g, LSX, LSY, traceL);
+        trace(g, RSX, RSY, traceR);
     }
 
     // ------------------------------------------------------------------ shapes
 
+    /** Outline of the furthest reach in each direction; gaps where no reach was recorded yet. */
+    private void trace(GraphicsContext g, double cx, double cy, double[] reach) {
+        if (reach == null) return;
+        int n = reach.length;
+        g.setStroke(TRACE);
+        g.setLineWidth(2);
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            if (reach[i] > 0 && reach[j] > 0) {
+                double a = CircularityTest.angle(i), b = CircularityTest.angle(j);
+                g.strokeLine(cx + Math.cos(a) * reach[i] * STICK_R, cy + Math.sin(a) * reach[i] * STICK_R,
+                        cx + Math.cos(b) * reach[j] * STICK_R, cy + Math.sin(b) * reach[j] * STICK_R);
+            } else if (reach[i] > 0) {
+                double a = CircularityTest.angle(i);
+                g.setFill(TRACE);
+                g.fillOval(cx + Math.cos(a) * reach[i] * STICK_R - 1.5, cy + Math.sin(a) * reach[i] * STICK_R - 1.5, 3, 3);
+            }
+        }
+    }
+
     private void stick(GraphicsContext g, double cx, double cy, double x, double y,
                        boolean clicked, double deadzone) {
-        double r = 52;
+        double r = STICK_R;
         g.setFill(clicked ? ACCENT.deriveColor(0, 1, 1, 0.35) : IDLE);
         g.fillOval(cx - r, cy - r, r * 2, r * 2);
         g.setStroke(EDGE);
