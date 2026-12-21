@@ -1,0 +1,34 @@
+/*
+ * Address table for the SDL3 functions PadLab calls, linked into native builds.
+ *
+ * GraalVM exports only its own symbols from the executable, so SDL functions
+ * linked in statically cannot be found with dlsym(). Java calls
+ * padlab_sdl_symbol() directly (via @CFunction) to get their addresses instead.
+ * Referencing each function here also keeps it from being dropped by the linker.
+ *
+ * Keep this list in sync with the fn(...) calls in Sdl3.java.
+ */
+#include <string.h>
+#include <SDL3/SDL.h>
+
+#define E(fn) { #fn, (void *) fn }
+
+static const struct { const char *name; void *addr; } TABLE[] = {
+    E(SDL_Init), E(SDL_Quit), E(SDL_GetError), E(SDL_SetHint), E(SDL_free),
+    E(SDL_PollEvent), E(SDL_GetVersion),
+    E(SDL_GetGamepads), E(SDL_OpenGamepad), E(SDL_CloseGamepad),
+    E(SDL_GamepadConnected), E(SDL_UpdateGamepads),
+    E(SDL_GetGamepadID), E(SDL_GetGamepadName), E(SDL_GetGamepadType),
+    E(SDL_GetGamepadStringForType), E(SDL_GetGamepadVendor), E(SDL_GetGamepadProduct),
+    E(SDL_GetGamepadPowerInfo), E(SDL_GetGamepadAxis), E(SDL_GetGamepadButton),
+    E(SDL_RumbleGamepad), E(SDL_RumbleGamepadTriggers),
+};
+
+void *padlab_sdl_symbol(const char *name) {
+    for (size_t i = 0; i < sizeof TABLE / sizeof TABLE[0]; i++) {
+        if (strcmp(TABLE[i].name, name) == 0) {
+            return TABLE[i].addr;
+        }
+    }
+    return NULL;
+}

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- PadLab app icon. Source for src/main/resources/icons/*.png (see scripts/render-icons.sh). -->
+  <rect x="16" y="16" width="480" height="480" rx="108" ry="108" fill="#1f6feb"/>
+  <rect x="16" y="16" width="480" height="240" rx="108" ry="108" fill="#388bfd"/>
+  <rect x="16" y="150" width="480" height="106" fill="#388bfd"/>
+  <rect x="16" y="256" width="480" height="240" rx="108" ry="108" fill="#1f6feb"/>
+
+  <!-- Controller body: a rounded bar plus two grips -->
+  <g fill="#ffffff">
+    <rect x="86" y="170" width="340" height="150" rx="75" ry="75"/>
+    <circle cx="150" cy="316" r="68"/>
+    <circle cx="362" cy="316" r="68"/>
+  </g>
+
+  <!-- D-pad -->
+  <g fill="#0d1117">
+    <rect x="128" y="226" width="64" height="22" rx="5"/>
+    <rect x="149" y="205" width="22" height="64" rx="5"/>
+  </g>
+
+  <!-- Face buttons -->
+  <circle cx="362" cy="210" r="14" fill="#0d1117"/>
+  <circle cx="362" cy="264" r="14" fill="#0d1117"/>
+  <circle cx="335" cy="237" r="14" fill="#0d1117"/>
+  <circle cx="389" cy="237" r="14" fill="#2f81f7"/>
+
+  <!-- Sticks -->
+  <circle cx="214" cy="300" r="26" fill="#0d1117"/>
+  <circle cx="298" cy="300" r="26" fill="#0d1117"/>
+  <circle cx="214" cy="300" r="12" fill="#30363d"/>
+  <circle cx="298" cy="300" r="12" fill="#30363d"/>
+</svg>

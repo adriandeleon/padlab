@@ -1,0 +1,108 @@
+# PadLab
+
+<img src="src/main/resources/icons/padlab-128.png" alt="PadLab icon" width="96" align="right">
+
+A cross-platform game controller tester: JavaFX 27 + AtlantaFX for the UI, SDL3 for
+controller input (called directly through Java's FFM API, no JNI), and StaticFX to
+build a single native executable with GraalVM, with SDL3 linked in.
+
+By Adrián Arturo De León Saldivar · [editora-project.dev](https://editora-project.dev)
+
+MIT-licensed; see [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+What it does today:
+
+- Lists connected controllers (USB or Bluetooth) and shows type, VID:PID and battery
+- Live view of every button, both sticks, the triggers and back paddles
+- Dead-zone slider with the dead zone drawn on each stick
+- 3-second stick drift test
+- Trigger range with peak markers (does a full press reach 100%?)
+- Rumble test for the main motors and the Xbox trigger motors
+- Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
+  Controller, View and Help menus; on macOS the menus go to the system menu bar
+- About window with versions, environment ("Copy details" for bug reports) and licenses
+
+Keyboard shortcuts: Ctrl+R rumble, Ctrl+D drift test, F11 full screen, F1 About,
+Ctrl+Q quit (Cmd on macOS).
+
+## Requirements
+
+| | Linux (Debian/Ubuntu) | macOS | Windows |
+|---|---|---|---|
+| JDK 25+ and Maven | ✓ | ✓ | ✓ |
+| SDL3 for JVM runs | `sudo apt install libsdl3-0` | `brew install sdl3` | put `SDL3.dll` next to the app |
+| SDL3 for native builds | linked in | loaded like JVM runs | loaded like JVM runs |
+
+When SDL3 isn't linked in, it is looked up in this order: the
+`-Dpadlab.sdl3=/path/to/lib` system property, a copy next to the executable, then
+the platform's usual library names.
+
+## Run on the JVM (day-to-day development)
+
+```bash
+mvn javafx:run
+```
+
+## Build a native executable (StaticFX + GraalVM)
+
+Needs Oracle GraalVM 25.0.1 or later as `JAVA_HOME`, plus on Linux:
+
+```bash
+sudo apt install build-essential zlib1g-dev libgtk-3-dev libxtst-dev libgl1-mesa-dev cmake ninja-build git
+```
+
+Then:
+
+```bash
+export GRAALVM_HOME=~/.local/opt/graalvm-jdk-25.0.4+7.1
+JAVA_HOME=$GRAALVM_HOME PATH=$GRAALVM_HOME/bin:$PATH mvn -Pnative package
+./target/padlab
+```
+
+Build on each OS you want to ship for; GraalVM does not cross-compile.
+
+### How SDL3 gets linked in (Linux)
+
+1. `scripts/build-sdl3.sh` (run automatically by `-Pnative`) clones SDL 3.4.22 into
+   `build/` and builds a small static library with only joystick/gamepad, HIDAPI,
+   haptics, sensors and power. No video or audio, so it needs nothing beyond libc
+   at link time. Optional system pieces (udev, libusb, D-Bus) are loaded at runtime.
+   It is built once and reused; delete `build/sdl3` to rebuild.
+2. The same script compiles `src/main/c/padlab_sdl_table.c`, a table of the SDL
+   functions PadLab uses and their addresses.
+3. GraalVM links both into the executable. Because GraalVM only exports its own
+   symbols, `BuiltInSdl` asks the table for addresses (via `@CFunction`) instead of
+   looking SDL up by name.
+
+**Adding an SDL function** means three places: the `fn(...)` binding in `Sdl3.java`,
+the table in `padlab_sdl_table.c`, and (if it's a new call shape) the downcall list
+in `src/main/resources/META-INF/native-image/dev.padlab/padlab/reachability-metadata.json`.
+
+macOS and Windows native builds are set up to load SDL3 dynamically for now; linking
+it in there needs the same static build plus each platform's linker flags.
+
+The startup warning `Unsupported JavaFX configuration: classes were loaded from
+'unnamed module'` is expected when JavaFX runs from the class path, and is harmless.
+
+## Layout
+
+```
+src/main/java/dev/padlab/
+  Launcher.java        main class (keeps JavaFX happy on the class path)
+  PadLabApp.java       window, title bar + menus, side panel, per-frame updates
+  ControllerView.java  canvas drawing of the controller
+  AboutWindow.java     About dialog: versions, environment, licenses
+  AppInfo.java         version and environment details
+  GamepadService.java  owns SDL3; polls all controllers at 250 Hz on one thread
+  GamepadState.java    immutable snapshot the UI reads
+  sdl/Sdl3.java        hand-written FFM bindings for the SDL3 functions used
+  sdl/BuiltInSdl.java  address lookup for SDL3 linked into native builds
+  sdl/SdlLinkage.java  build-time switch for the linked-in path
+src/main/c/padlab_sdl_table.c   SDL function address table (native builds)
+src/main/resources/icons/       app icon, 16–512 px (rendered from branding/padlab.svg)
+scripts/build-sdl3.sh           static SDL3 + table build
+scripts/render-icons.sh         re-renders the icon PNGs after editing the SVG
+```
+
+All SDL calls happen on the `sdl-gamepad-poller` thread. The UI reads the latest
+snapshot in an `AnimationTimer`. Commands such as rumble are queued to the poller.

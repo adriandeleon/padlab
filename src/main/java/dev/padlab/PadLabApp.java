@@ -1,0 +1,381 @@
+package dev.padlab;
+
+import atlantafx.base.theme.PrimerDark;
+import atlantafx.base.theme.Styles;
+import javafx.animation.AnimationTimer;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.application.ColorScheme;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckMenuItem;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuBar;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Separator;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.Slider;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.HeaderBar;
+import javafx.scene.layout.HeaderDragType;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+import javafx.stage.StageStyle;
+
+import java.util.List;
+import java.util.Objects;
+
+import static dev.padlab.GamepadState.*;
+
+public final class PadLabApp extends Application {
+
+    private static final String MONO = "-fx-font-family: monospace;";
+    private static final long DRIFT_TEST_NANOS = 3_000_000_000L;
+
+    private record PadItem(int id, String name) {
+        @Override
+        public String toString() {
+            return name + "  (#" + id + ")";
+        }
+    }
+
+    private GamepadService service;
+    private String startupError;
+
+    private final ControllerView view = new ControllerView();
+    private final ComboBox<PadItem> picker = new ComboBox<>();
+    private final Label info = new Label();
+    private final Label status = new Label();
+
+    private final Slider deadzone = new Slider(0, 0.30, 0.08);
+    private final Label deadzoneValue = new Label();
+    private final Label leftReadout = mono();
+    private final Label rightReadout = mono();
+    private final Label triggerReadout = mono();
+    private final Label driftResult = new Label("Let go of both sticks, then start the test.");
+    private final Label rumbleResult = new Label();
+    private final Slider lowMotor = new Slider(0, 1, 0.6);
+    private final Slider highMotor = new Slider(0, 1, 0.6);
+
+    private double peakL, peakR;
+    private long driftEnds;          // 0 when no test is running
+    private double driftMaxL, driftMaxR;
+    private Integer lastSelectedId;
+
+    @Override
+    public void init() {
+        try {
+            service = GamepadService.start();
+        } catch (IllegalStateException e) {
+            startupError = e.getMessage();
+        }
+    }
+
+    @Override
+    public void start(Stage stage) {
+        Application.setUserAgentStylesheet(new PrimerDark().getUserAgentStylesheet());
+
+        // Integrated title bar: the app draws the header, the OS keeps its window buttons.
+        stage.initStyle(StageStyle.EXTENDED);
+        HeaderBar.setSystemColorScheme(stage, ColorScheme.DARK);
+
+        BorderPane root = new BorderPane();
+        root.setTop(header(stage));
+        StackPane canvasHolder = new StackPane(view.node());
+        canvasHolder.setPadding(new Insets(16));
+        root.setCenter(canvasHolder);
+        root.setRight(sidePanel());
+        HBox statusBar = new HBox(status);
+        statusBar.setPadding(new Insets(6, 12, 6, 12));
+        status.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        root.setBottom(statusBar);
+
+        if (service == null) {
+            status.setText(startupError.lines().findFirst().orElse("SDL3 failed to start"));
+            view.drawMessage("SDL3 could not be loaded",
+                    "Linux: sudo apt install libsdl3-0 · macOS: brew install sdl3 · Windows: put SDL3.dll next to the app");
+            System.err.println(startupError);
+        } else {
+            status.setText(service.sdlLocation().equals(dev.padlab.sdl.Sdl3.BUILT_IN)
+                    ? "SDL " + service.sdlVersion() + ", built into the app"
+                    : "SDL " + service.sdlVersion() + ", loaded from " + service.sdlLocation());
+            new AnimationTimer() {
+                @Override
+                public void handle(long now) {
+                    tick(now);
+                }
+            }.start();
+        }
+
+        stage.setTitle("PadLab — controller tester");
+        stage.getIcons().setAll(AppInfo.icons());
+        stage.setScene(new Scene(root, 1140, 660));
+        stage.setMinWidth(900);
+        stage.setMinHeight(500);
+        stage.show();
+    }
+
+    @Override
+    public void stop() {
+        if (service != null) service.close();
+    }
+
+    // ------------------------------------------------------------------ layout
+
+    /** Title bar with the app name and menus on the left, the controller picker in the middle. */
+    private Node header(Stage stage) {
+        Label title = new Label(AppInfo.NAME);
+        title.getStyleClass().add(Styles.TITLE_4);
+        HeaderBar.setDragType(title, HeaderDragType.DRAGGABLE);
+
+        MenuBar menus = menuBar(stage);
+        HBox left = new HBox(10, title, menus);
+        left.setAlignment(Pos.CENTER_LEFT);
+        HeaderBar.setDragType(left, HeaderDragType.TRANSPARENT);
+
+        picker.setPromptText("No controller connected");
+        picker.setPrefWidth(320);
+        info.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        HBox.setMargin(info, new Insets(0, 12, 0, 0));
+        HeaderBar.setDragType(info, HeaderDragType.DRAGGABLE);
+        HBox center = new HBox(12, picker, info);
+        center.setAlignment(Pos.CENTER);
+        HeaderBar.setDragType(center, HeaderDragType.TRANSPARENT);
+
+        HeaderBar bar = new HeaderBar();
+        bar.setLeft(left);
+        bar.setCenter(center);
+        bar.setPadding(new Insets(6, 12, 6, 14));
+        return new VBox(bar, new Separator());
+    }
+
+    private MenuBar menuBar(Stage stage) {
+        MenuItem quit = item("Quit", new KeyCodeCombination(KeyCode.Q, KeyCombination.SHORTCUT_DOWN), Platform::exit);
+        Menu file = new Menu("File", null, quit);
+
+        Menu controller = new Menu("Controller", null,
+                item("Rumble 1 s", new KeyCodeCombination(KeyCode.R, KeyCombination.SHORTCUT_DOWN), this::rumble),
+                item("Trigger motors 1 s", null, this::rumbleTriggers),
+                new SeparatorMenuItem(),
+                item("Test for stick drift", new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN),
+                        this::startDriftTest),
+                item("Reset trigger peaks", null, this::resetPeaks));
+
+        CheckMenuItem onTop = new CheckMenuItem("Always on top");
+        onTop.selectedProperty().addListener((obs, was, now) -> stage.setAlwaysOnTop(now));
+        MenuItem fullScreen = item("Full screen", new KeyCodeCombination(KeyCode.F11),
+                () -> stage.setFullScreen(!stage.isFullScreen()));
+        Menu view = new Menu("View", null, onTop, fullScreen);
+
+        Menu help = new Menu("Help", null,
+                item("About " + AppInfo.NAME, new KeyCodeCombination(KeyCode.F1),
+                        () -> AboutWindow.show(stage, service, getHostServices())));
+
+        MenuBar bar = new MenuBar(file, controller, view, help);
+        bar.setUseSystemMenuBar(true);   // macOS: menus go to the top of the screen
+        bar.setStyle("-fx-background-color: transparent; -fx-border-width: 0; -fx-padding: 0;");
+        return bar;
+    }
+
+    private static MenuItem item(String text, KeyCombination accelerator, Runnable action) {
+        MenuItem item = new MenuItem(text);
+        if (accelerator != null) item.setAccelerator(accelerator);
+        item.setOnAction(e -> action.run());
+        return item;
+    }
+
+    private Node sidePanel() {
+        // Sticks
+        deadzone.setMajorTickUnit(0.05);
+        deadzoneValue.textProperty().bind(deadzone.valueProperty().map(v -> Math.round(v.doubleValue() * 100) + "%"));
+        HBox dzRow = new HBox(8, new Label("Dead zone"), deadzone, deadzoneValue);
+        dzRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(deadzone, Priority.ALWAYS);
+
+        Button driftButton = new Button("Test for stick drift (3 s)");
+        driftButton.setOnAction(e -> startDriftTest());
+        driftResult.setWrapText(true);
+
+        // Triggers
+        Button resetPeaks = new Button("Reset peaks");
+        resetPeaks.getStyleClass().add(Styles.SMALL);
+        resetPeaks.setOnAction(e -> resetPeaks());
+
+        // Rumble
+        Button rumble = new Button("Rumble 1 s");
+        rumble.getStyleClass().add(Styles.ACCENT);
+        rumble.setOnAction(e -> rumble());
+        Button triggers = new Button("Trigger motors 1 s");
+        triggers.setOnAction(e -> rumbleTriggers());
+        rumbleResult.setWrapText(true);
+
+        VBox panel = new VBox(10,
+                heading("Sticks"), dzRow, leftReadout, rightReadout, driftButton, driftResult,
+                new Separator(),
+                heading("Triggers"), triggerReadout, resetPeaks,
+                new Separator(),
+                heading("Rumble"), labelled("Low-frequency motor", lowMotor), labelled("High-frequency motor", highMotor),
+                new HBox(8, rumble, triggers), rumbleResult);
+        panel.setPadding(new Insets(16));
+        panel.setPrefWidth(360);
+        ScrollPane scroll = new ScrollPane(panel);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        return scroll;
+    }
+
+    // ------------------------------------------------------------------ actions (buttons and menus)
+
+    private void startDriftTest() {
+        if (service == null) return;
+        driftMaxL = driftMaxR = 0;
+        driftEnds = System.nanoTime() + DRIFT_TEST_NANOS;
+        driftResult.setText("Testing… don't touch the sticks.");
+        driftResult.getStyleClass().removeAll(Styles.SUCCESS, Styles.WARNING, Styles.DANGER);
+    }
+
+    private void resetPeaks() {
+        peakL = peakR = 0;
+    }
+
+    private void rumble() {
+        withSelected(id -> service.rumble(id, lowMotor.getValue(), highMotor.getValue(),
+                1000, err -> showRumble(err, "Rumbling")));
+    }
+
+    private void rumbleTriggers() {
+        withSelected(id -> service.rumbleTriggers(id, lowMotor.getValue(), highMotor.getValue(),
+                1000, err -> showRumble(err, "Trigger motors running")));
+    }
+
+    private static Label heading(String text) {
+        Label l = new Label(text);
+        l.getStyleClass().add(Styles.TITLE_4);
+        return l;
+    }
+
+    private static Node labelled(String text, Slider slider) {
+        Label l = new Label(text);
+        l.getStyleClass().add(Styles.TEXT_SMALL);
+        return new VBox(2, l, slider);
+    }
+
+    private static Label mono() {
+        Label l = new Label();
+        l.setStyle(MONO);
+        return l;
+    }
+
+    // ------------------------------------------------------------------ per-frame update
+
+    private void tick(long now) {
+        List<GamepadState> pads = service.snapshot();
+        syncPicker(pads);
+
+        PadItem sel = picker.getValue();
+        GamepadState s = sel == null ? null
+                : pads.stream().filter(p -> p.id() == sel.id()).findFirst().orElse(null);
+
+        if (!Objects.equals(lastSelectedId, sel == null ? null : sel.id())) {
+            lastSelectedId = sel == null ? null : sel.id();
+            peakL = peakR = 0;
+            rumbleResult.setText("");
+        }
+
+        if (s == null) {
+            info.setText("");
+            view.drawMessage("Connect a controller", "USB or Bluetooth — it shows up here as soon as SDL sees it");
+            leftReadout.setText("");
+            rightReadout.setText("");
+            triggerReadout.setText("");
+            return;
+        }
+
+        info.setText(String.join("  ·  ", s.type().isEmpty() ? "generic" : s.type(), s.vidPid(), s.powerText()));
+
+        peakL = Math.max(peakL, s.axis(LEFT_TRIGGER));
+        peakR = Math.max(peakR, s.axis(RIGHT_TRIGGER));
+        view.draw(s, deadzone.getValue(), peakL, peakR);
+
+        double magL = Math.hypot(s.axis(LEFT_X), s.axis(LEFT_Y));
+        double magR = Math.hypot(s.axis(RIGHT_X), s.axis(RIGHT_Y));
+        leftReadout.setText(String.format("Left   x %+6.3f  y %+6.3f  %5.1f%%", s.axis(LEFT_X), s.axis(LEFT_Y), magL * 100));
+        rightReadout.setText(String.format("Right  x %+6.3f  y %+6.3f  %5.1f%%", s.axis(RIGHT_X), s.axis(RIGHT_Y), magR * 100));
+        triggerReadout.setText(String.format("L %5.1f%%  peak %5.1f%%%nR %5.1f%%  peak %5.1f%%",
+                s.axis(LEFT_TRIGGER) * 100, peakL * 100, s.axis(RIGHT_TRIGGER) * 100, peakR * 100));
+
+        if (driftEnds != 0) {
+            driftMaxL = Math.max(driftMaxL, magL);
+            driftMaxR = Math.max(driftMaxR, magR);
+            if (now >= driftEnds) {
+                driftEnds = 0;
+                finishDriftTest();
+            }
+        }
+    }
+
+    private void finishDriftTest() {
+        double dz = deadzone.getValue();
+        double worst = Math.max(driftMaxL, driftMaxR);
+        String verdict;
+        String style;
+        if (worst < 0.03) {
+            verdict = "No drift.";
+            style = Styles.SUCCESS;
+        } else if (worst < dz) {
+            verdict = "Slight drift, hidden by your " + Math.round(dz * 100) + "% dead zone.";
+            style = Styles.WARNING;
+        } else {
+            verdict = "Drift is larger than the dead zone. Raise the dead zone or check the stick.";
+            style = Styles.DANGER;
+        }
+        driftResult.setText(String.format("Max at rest: left %.1f%%, right %.1f%%. %s",
+                driftMaxL * 100, driftMaxR * 100, verdict));
+        driftResult.getStyleClass().removeAll(Styles.SUCCESS, Styles.WARNING, Styles.DANGER);
+        driftResult.getStyleClass().add(style);
+    }
+
+    private void syncPicker(List<GamepadState> pads) {
+        List<PadItem> items = pads.stream().map(p -> new PadItem(p.id(), p.name())).toList();
+        if (items.equals(picker.getItems())) return;
+        PadItem previous = picker.getValue();
+        picker.getItems().setAll(items);
+        PadItem keep = previous == null ? null
+                : items.stream().filter(i -> i.id() == previous.id()).findFirst().orElse(null);
+        picker.setValue(keep != null ? keep : items.isEmpty() ? null : items.getFirst());
+    }
+
+    private void withSelected(java.util.function.IntConsumer action) {
+        PadItem sel = picker.getValue();
+        if (sel == null) {
+            rumbleResult.setText("No controller selected.");
+        } else {
+            action.accept(sel.id());
+        }
+    }
+
+    private void showRumble(String error, String okText) {
+        Platform.runLater(() -> {
+            rumbleResult.getStyleClass().removeAll(Styles.SUCCESS, Styles.DANGER);
+            if (error == null) {
+                rumbleResult.setText(okText + "…");
+                rumbleResult.getStyleClass().add(Styles.SUCCESS);
+            } else {
+                rumbleResult.setText("Not supported: " + (error.isBlank() ? "this controller has no motors" : error));
+                rumbleResult.getStyleClass().add(Styles.DANGER);
+            }
+        });
+    }
+}

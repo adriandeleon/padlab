@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>dev.padlab</groupId>
+    <artifactId>padlab</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <name>PadLab</name>
+    <description>Cross-platform game controller tester (JavaFX + AtlantaFX + SDL3 via FFM)</description>
+    <url>https://github.com/adriandeleon/padlab</url>
+    <inceptionYear>2026</inceptionYear>
+
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/license/mit</url>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <name>Adrián Arturo De León Saldivar</name>
+            <url>https://editora-project.dev</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <url>https://github.com/adriandeleon/padlab</url>
+        <connection>scm:git:https://github.com/adriandeleon/padlab.git</connection>
+    </scm>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <mainClass>dev.padlab.Launcher</mainClass>
+
+        <!-- jfx-static-libs must match the JavaFX version exactly -->
+        <javafx.version>27.0.1</javafx.version>
+        <jfx.static.libs.version>27.0.1-1</jfx.static.libs.version>
+        <jfx.static.feature.version>1.5</jfx.static.feature.version>
+        <atlantafx.version>3.0.0</atlantafx.version>
+        <sdl3.static.skip>false</sdl3.static.skip>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-controls</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.mkpaz</groupId>
+            <artifactId>atlantafx-base</artifactId>
+            <version>${atlantafx.version}</version>
+        </dependency>
+        <!-- @CFunction access to the SDL3 linked into native builds; provided by GraalVM -->
+        <dependency>
+            <groupId>org.graalvm.sdk</groupId>
+            <artifactId>nativeimage</artifactId>
+            <version>25.0.4</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>padlab.properties</exclude>
+                </excludes>
+            </resource>
+            <!-- Version numbers for the About window -->
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>padlab.properties</include>
+                </includes>
+            </resource>
+            <!-- License texts shown in the About window -->
+            <resource>
+                <directory>${project.basedir}</directory>
+                <targetPath>licenses</targetPath>
+                <includes>
+                    <include>LICENSE</include>
+                    <include>THIRD-PARTY-NOTICES.md</include>
+                </includes>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+
+            <!-- mvn javafx:run  (runs on the normal JVM, for day-to-day development) -->
+            <plugin>
+                <groupId>org.openjfx</groupId>
+                <artifactId>javafx-maven-plugin</artifactId>
+                <version>0.0.8</version>
+                <configuration>
+                    <mainClass>${mainClass}</mainClass>
+                    <options>
+                        <option>--enable-native-access=ALL-UNNAMED,javafx.graphics</option>
+                    </options>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- mvn -Pnative package  (needs GraalVM 25.0.1+, 25.6 recommended, as JAVA_HOME) -->
+        <profile>
+            <id>native</id>
+            <dependencies>
+                <dependency>
+                    <groupId>us.hebi.graalvm</groupId>
+                    <artifactId>jfx-static-feature</artifactId>
+                    <version>${jfx.static.feature.version}</version>
+                </dependency>
+                <dependency>
+                    <groupId>us.hebi.graalvm</groupId>
+                    <artifactId>jfx-static-libs</artifactId>
+                    <version>${jfx.static.libs.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <plugins>
+                    <!-- Build the small static SDL3 (skipped if already built) -->
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.8.0</version>
+                        <executions>
+                            <execution>
+                                <id>build-sdl3</id>
+                                <phase>generate-resources</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <skip>${sdl3.static.skip}</skip>
+                                    <executable>bash</executable>
+                                    <arguments>
+                                        <argument>${project.basedir}/scripts/build-sdl3.sh</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <version>1.1.21</version>
+                        <executions>
+                            <execution>
+                                <id>build-native</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>compile-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <imageName>padlab</imageName>
+                            <mainClass>${mainClass}</mainClass>
+                            <fallback>false</fallback>
+                            <buildArgs>
+                                <!-- SDL3 is called through the FFM API; the downcall shapes are
+                                     registered in META-INF/native-image/.../reachability-metadata.json -->
+                                <buildArg>-H:+UnlockExperimentalVMOptions</buildArg>
+                                <buildArg>-H:+ForeignAPISupport</buildArg>
+                                <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
+                            </buildArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- Linux: link the static SDL3 and its address table (libpadlab_sdl.a) into the
+             executable. Sdl3.load() then gets the function addresses from the table. -->
+        <profile>
+            <id>sdl3-static-linux</id>
+            <activation>
+                <os>
+                    <name>Linux</name>
+                </os>
+            </activation>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <plugin>
+                            <groupId>org.graalvm.buildtools</groupId>
+                            <artifactId>native-maven-plugin</artifactId>
+                            <configuration>
+                                <buildArgs combine.children="append">
+                                    <buildArg>-Dpadlab.sdl.static=true</buildArg>
+                                    <buildArg>--initialize-at-build-time=dev.padlab.sdl.SdlLinkage</buildArg>
+                                    <buildArg>-H:CLibraryPath=${project.basedir}/build/sdl3/lib</buildArg>
+                                    <!-- appended after -lpadlab_sdl, so the table's references resolve here -->
+                                    <buildArg>-H:NativeLinkerOption=${project.basedir}/build/sdl3/lib/libSDL3.a</buildArg>
+                                </buildArgs>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+            </build>
+        </profile>
+
+        <!-- macOS and Windows: static SDL3 linking is not set up yet; the native app
+             loads SDL3 from next to the executable or the system instead. -->
+        <profile>
+            <id>sdl3-dynamic-other</id>
+            <activation>
+                <os>
+                    <family>!unix</family>
+                </os>
+            </activation>
+            <properties>
+                <sdl3.static.skip>true</sdl3.static.skip>
+            </properties>
+        </profile>
+        <profile>
+            <id>sdl3-dynamic-mac</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                </os>
+            </activation>
+            <properties>
+                <sdl3.static.skip>true</sdl3.static.skip>
+            </properties>
+        </profile>
+    </profiles>
+</project>

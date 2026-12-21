@@ -1,0 +1,26 @@
+{
+  "resources": [
+    { "glob": "padlab.properties" },
+    { "glob": "licenses/*" },
+    { "glob": "icons/*" }
+  ],
+  "foreign": {
+    "downcalls": [
+      { "returnType": "jint",     "parameterTypes": [] },
+      { "returnType": "jboolean", "parameterTypes": ["jint"] },
+      { "returnType": "void",     "parameterTypes": [] },
+      { "returnType": "void*",    "parameterTypes": [] },
+      { "returnType": "jboolean", "parameterTypes": ["void*", "void*"] },
+      { "returnType": "void",     "parameterTypes": ["void*"] },
+      { "returnType": "jboolean", "parameterTypes": ["void*"] },
+      { "returnType": "void*",    "parameterTypes": ["void*"] },
+      { "returnType": "void*",    "parameterTypes": ["jint"] },
+      { "returnType": "jint",     "parameterTypes": ["void*"] },
+      { "returnType": "jshort",   "parameterTypes": ["void*"] },
+      { "returnType": "jint",     "parameterTypes": ["void*", "void*"] },
+      { "returnType": "jshort",   "parameterTypes": ["void*", "jint"] },
+      { "returnType": "jboolean", "parameterTypes": ["void*", "jint"] },
+      { "returnType": "jboolean", "parameterTypes": ["void*", "jshort", "jshort", "jint"] }
+    ]
+  }
+}
