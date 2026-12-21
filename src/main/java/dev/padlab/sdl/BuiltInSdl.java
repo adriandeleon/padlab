@@ -1,7 +1,6 @@
 package dev.padlab.sdl;
 
 import org.graalvm.nativeimage.c.function.CFunction;
-import org.graalvm.nativeimage.c.function.CLibrary;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.nativeimage.c.type.CTypeConversion;
 import org.graalvm.word.PointerBase;
@@ -14,8 +13,10 @@ import java.util.Optional;
  * Finds the SDL3 functions linked into a native build, through the address table in
  * {@code src/main/c/padlab_sdl_table.c}. Only reachable in native images built with
  * {@code -Dpadlab.sdl.static=true}; never loaded on the JVM.
+ * <p>
+ * The table library is passed to the linker by the {@code sdl3-static-linux} Maven profile
+ * rather than with {@code @CLibrary}, which GraalVM would link on every platform.
  */
-@CLibrary("padlab_sdl")
 final class BuiltInSdl {
 
     private BuiltInSdl() {
