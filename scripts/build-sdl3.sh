@@ -53,9 +53,9 @@ if [[ "${1:-}" == "--shared" ]]; then
         echo "$SDL_VERSION" > "$OUT/VERSION"
     fi
     mkdir -p "$DEST"
-    shopt -s nullglob
     copied=0
     for lib in "$OUT"/bin/SDL3.dll "$OUT"/lib/libSDL3.0.dylib "$OUT"/lib/libSDL3.so.0; do
+        [[ -f "$lib" ]] || continue   # each platform produces only one of these
         cp -L "$lib" "$DEST/"
         echo "Copied $(basename "$lib") to $DEST"
         copied=1
