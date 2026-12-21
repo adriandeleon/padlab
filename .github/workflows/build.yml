@@ -1,0 +1,119 @@
+name: Build
+
+# Builds the native executable on Linux, macOS and Windows for every push and pull
+# request. Pushing a tag like v0.1.0 also publishes the archives as a GitHub release.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x64,     exe: padlab,     archive: tar.gz }
+          - { os: macos-15,     name: macos-arm64,   exe: padlab,     archive: tar.gz }
+          - { os: windows-2025, name: windows-x64,   exe: padlab.exe, archive: zip }
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential zlib1g-dev libgtk-3-dev libxtst-dev libgl1-mesa-dev \
+            cmake ninja-build libudev-dev libdbus-1-dev
+
+      - name: Cache SDL3 builds
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/sdl3
+            build/sdl3-shared
+          key: sdl3-${{ matrix.name }}-${{ hashFiles('scripts/build-sdl3.sh') }}
+
+      # On Linux this also builds the static SDL3 and links it in.
+      - name: Build native executable
+        run: mvn -B -ntp -Pnative package
+
+      - name: Build SDL3 shared library
+        if: runner.os != 'Linux'
+        run: scripts/build-sdl3.sh --shared target
+
+      - name: Smoke test
+        if: runner.os == 'Linux'
+        run: |
+          file target/padlab
+          if ldd target/padlab | grep -i sdl; then
+            echo "::error::SDL3 should be linked in, not loaded from a shared library"
+            exit 1
+          fi
+
+      - name: Package
+        run: |
+          dir="padlab-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          cp "target/${{ matrix.exe }}" LICENSE THIRD-PARTY-NOTICES.md README.md "dist/$dir/"
+          shopt -s nullglob
+          for lib in target/*.dll target/*.dylib target/*.so*; do cp "$lib" "dist/$dir/"; done
+          cd dist
+          if [[ "${{ matrix.archive }}" == zip ]]; then
+            7z a -tzip "$dir.zip" "$dir" > /dev/null
+          else
+            tar -czf "$dir.tar.gz" "$dir"
+          fi
+          ls -la
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: padlab-${{ matrix.name }}
+          path: dist/padlab-${{ matrix.name }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: native
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "PadLab $GITHUB_REF_NAME" \
+            --generate-notes
