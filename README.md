@@ -9,6 +9,7 @@ build a single native executable with GraalVM, with SDL3 linked in.
 By Adrián Arturo De León Saldivar · [editora-project.dev](https://editora-project.dev)
 
 MIT-licensed; see [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 What it does today:
 
@@ -89,7 +90,9 @@ pull request, and uploads `padlab-<platform>` archives as workflow artifacts. Ea
 archive holds the executable, LICENSE, THIRD-PARTY-NOTICES.md and this README; the
 macOS and Windows ones also include the SDL3 library next to the executable.
 
-To publish a release, push a version tag:
+To publish a release, move the `Unreleased` entries in [CHANGELOG.md](CHANGELOG.md)
+under a new version heading, set the same version in `pom.xml`, commit, then push a
+version tag:
 
 ```bash
 git tag v0.1.0

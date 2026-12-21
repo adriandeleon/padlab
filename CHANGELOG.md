@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to PadLab are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and PadLab uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-21
+
+The first release.
+
+### Added
+
+- Controller list for USB and Bluetooth controllers, showing type, USB VID:PID and
+  battery level.
+- Live view of every button, both sticks, both triggers and the back paddles.
+- Stick dead-zone slider, with the dead zone drawn on each stick.
+- 3-second stick drift test (Ctrl+D).
+- Trigger range with peak markers, to check that a full press reaches 100%.
+- Rumble test for the main motors (Ctrl+R) and the Xbox trigger motors.
+- Integrated title bar with File, Controller, View and Help menus. On macOS the menus
+  use the system menu bar.
+- About window with versions, environment details, licenses and a "Copy details"
+  button for bug reports (F1).
+- App icon.
+- Native executables for Linux (x64), macOS (Apple Silicon) and Windows (x64), built
+  with GraalVM and StaticFX. The Linux executable has SDL 3.4.22 built in; the macOS
+  and Windows archives ship the SDL3 library next to the executable.
+- GitHub Actions builds for every push and pull request, with releases published
+  from version tags.
+
+[Unreleased]: https://github.com/adriandeleon/padlab/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/adriandeleon/padlab/releases/tag/v0.1.0
