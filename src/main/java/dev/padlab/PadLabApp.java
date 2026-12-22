@@ -21,6 +21,8 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Slider;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
@@ -63,6 +65,9 @@ public final class PadLabApp extends Application {
     private final Label motionInfo = new Label();
     private final Button resetOrientation = new Button("Reset orientation");
     private final Label touchReadout = mono();
+
+    private final TabPane tabs = new TabPane();
+    private Tab sticksTab, triggersTab, motionTab, touchpadTab, rumbleTab;
     private final ComboBox<PadItem> picker = new ComboBox<>();
     private final Label info = new Label();
     private final Label status = new Label();
@@ -198,7 +203,14 @@ public final class PadLabApp extends Application {
         onTop.selectedProperty().addListener((obs, was, now) -> stage.setAlwaysOnTop(now));
         MenuItem fullScreen = item("Full screen", new KeyCodeCombination(KeyCode.F11),
                 () -> stage.setFullScreen(!stage.isFullScreen()));
-        Menu view = new Menu("View", null, onTop, fullScreen);
+        Menu view = new Menu("View", null,
+                item("Sticks", new KeyCodeCombination(KeyCode.DIGIT1, KeyCombination.SHORTCUT_DOWN), () -> show(sticksTab)),
+                item("Triggers", new KeyCodeCombination(KeyCode.DIGIT2, KeyCombination.SHORTCUT_DOWN), () -> show(triggersTab)),
+                item("Motion", new KeyCodeCombination(KeyCode.DIGIT3, KeyCombination.SHORTCUT_DOWN), () -> show(motionTab)),
+                item("Touchpad", new KeyCodeCombination(KeyCode.DIGIT4, KeyCombination.SHORTCUT_DOWN), () -> show(touchpadTab)),
+                item("Rumble", new KeyCodeCombination(KeyCode.DIGIT5, KeyCombination.SHORTCUT_DOWN), () -> show(rumbleTab)),
+                new SeparatorMenuItem(),
+                onTop, fullScreen);
 
         Menu help = new Menu("Help", null,
                 item("About " + AppInfo.NAME, new KeyCodeCombination(KeyCode.F1),
@@ -255,32 +267,54 @@ public final class PadLabApp extends Application {
         triggers.setOnAction(e -> rumbleTriggers());
         rumbleResult.setWrapText(true);
 
-        VBox panel = new VBox(10,
-                heading("Sticks"), dzRow, leftReadout, rightReadout, driftButton, driftResult,
-                circularityButton, circularityResult,
-                new Separator(),
-                heading("Polling rate"), rateButton, rateResult,
-                new Separator(),
-                heading("Triggers"), triggerReadout, resetPeaks,
-                new Separator(),
-                heading("Motion"), motionView.node(), motionReadout, motionInfo, resetOrientation,
-                new Separator(),
-                heading("Touchpad"), touchReadout,
-                new Separator(),
-                heading("Rumble"), labelled("Low-frequency motor", lowMotor), labelled("High-frequency motor", highMotor),
+        sticksTab = tab("Sticks",
+                dzRow, leftReadout, rightReadout,
+                new Separator(), subheading("Drift"), driftButton, driftResult,
+                new Separator(), subheading("Circularity"), circularityButton, circularityResult,
+                new Separator(), subheading("Polling rate"), rateButton, rateResult);
+        triggersTab = tab("Triggers", triggerReadout, resetPeaks);
+        motionTab = tab("Motion", motionView.node(), motionReadout, motionInfo, resetOrientation);
+        touchpadTab = tab("Touchpad", touchReadout);
+        rumbleTab = tab("Rumble",
+                labelled("Low-frequency motor", lowMotor), labelled("High-frequency motor", highMotor),
                 new HBox(8, rumble, triggers), rumbleResult);
-        panel.setPadding(new Insets(16));
-        panel.setPrefWidth(360);
-        ScrollPane scroll = new ScrollPane(panel);
+
+        tabs.getTabs().setAll(sticksTab, triggersTab, motionTab, touchpadTab, rumbleTab);
+        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        tabs.getStyleClass().add(Styles.DENSE);   // compact headers, so all five tabs fit side by side
+        tabs.setPrefWidth(380);
+        return tabs;
+    }
+
+    /** A tab whose content scrolls if it's taller than the window. */
+    private static Tab tab(String title, Node... content) {
+        VBox box = new VBox(10, content);
+        box.setPadding(new Insets(16));
+        ScrollPane scroll = new ScrollPane(box);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        return scroll;
+        return new Tab(title, scroll);
+    }
+
+    /** Switches to a tab, unless the selected controller doesn't have what it shows. */
+    private void show(Tab tab) {
+        if (!tab.isDisable()) tabs.getSelectionModel().select(tab);
+    }
+
+    /** Greys out Motion and Touchpad for controllers without them, leaving them if they were open. */
+    private void updateTabs(GamepadState s) {
+        motionTab.setDisable(s == null || s.motion() == null);
+        touchpadTab.setDisable(s == null || s.touchpads() == 0);
+        if (tabs.getSelectionModel().getSelectedItem().isDisable()) {
+            tabs.getSelectionModel().select(sticksTab);
+        }
     }
 
     // ------------------------------------------------------------------ actions (buttons and menus)
 
     private void startDriftTest() {
         if (service == null) return;
+        show(sticksTab);
         driftMaxL = driftMaxR = 0;
         driftEnds = System.nanoTime() + DRIFT_TEST_NANOS;
         driftResult.setText("Testing… don't touch the sticks.");
@@ -289,6 +323,7 @@ public final class PadLabApp extends Application {
 
     private void toggleCircularityTest() {
         if (service == null) return;
+        show(sticksTab);
         if (circularityRunning) {
             circularityRunning = false;
             showCircularity();
@@ -350,6 +385,7 @@ public final class PadLabApp extends Application {
 
     private void measurePollingRate() {
         if (service == null || rateRunning) return;
+        show(sticksTab);
         PadItem sel = picker.getValue();
         if (sel == null) {
             rateResult.setText("No controller selected.");
@@ -385,27 +421,31 @@ public final class PadLabApp extends Application {
     }
 
     private void resetOrientation() {
+        show(motionTab);
         PadItem sel = picker.getValue();
         if (service != null && sel != null) service.resetOrientation(sel.id());
     }
 
     private void resetPeaks() {
+        show(triggersTab);
         peakL = peakR = 0;
     }
 
     private void rumble() {
+        show(rumbleTab);
         withSelected(id -> service.rumble(id, lowMotor.getValue(), highMotor.getValue(),
                 1000, err -> showRumble(err, "Rumbling")));
     }
 
     private void rumbleTriggers() {
+        show(rumbleTab);
         withSelected(id -> service.rumbleTriggers(id, lowMotor.getValue(), highMotor.getValue(),
                 1000, err -> showRumble(err, "Trigger motors running")));
     }
 
-    private static Label heading(String text) {
+    private static Label subheading(String text) {
         Label l = new Label(text);
-        l.getStyleClass().add(Styles.TITLE_4);
+        l.getStyleClass().add(Styles.TEXT_BOLD);
         return l;
     }
 
@@ -448,6 +488,7 @@ public final class PadLabApp extends Application {
             leftReadout.setText("");
             rightReadout.setText("");
             triggerReadout.setText("");
+            updateTabs(null);
             showMotion(null);
             touchReadout.setText("");
             return;
@@ -473,6 +514,7 @@ public final class PadLabApp extends Application {
         triggerReadout.setText(String.format("L %5.1f%%  peak %5.1f%%%nR %5.1f%%  peak %5.1f%%",
                 s.axis(LEFT_TRIGGER) * 100, peakL * 100, s.axis(RIGHT_TRIGGER) * 100, peakR * 100));
 
+        updateTabs(s);
         showMotion(s.motion());
         showTouchpad(s);
 
