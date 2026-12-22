@@ -3,6 +3,7 @@ package dev.padlab;
 import atlantafx.base.theme.PrimerDark;
 import atlantafx.base.theme.Styles;
 import javafx.animation.AnimationTimer;
+import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -27,6 +28,8 @@ import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
@@ -38,10 +41,16 @@ import javafx.scene.layout.HeaderDragType;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.util.Duration;
 import javafx.util.StringConverter;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -51,6 +60,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static dev.padlab.ButtonTest.LT;
+import static dev.padlab.ButtonTest.RT;
 import static dev.padlab.GamepadState.*;
 
 public final class PadLabApp extends Application {
@@ -58,14 +69,9 @@ public final class PadLabApp extends Application {
     private static final String MONO = "-fx-font-family: monospace;";
     private static final long DRIFT_TEST_NANOS = 3_000_000_000L;
     private static final long RATE_TEST_NANOS = 4_000_000_000L;
-    /** Below this reach in some direction, the stick falls short of full travel there. */
-    private static final double SHORT_REACH = 0.97;
+    private static final String DRIFT_HINT = "Let go of both sticks, then start the test.";
+    private static final String RATE_HINT = "Keep both sticks moving in circles while it measures.";
 
-    /** Order of the button checklist; the two triggers are {@link #LT} and {@link #RT}. */
-    private static final int LT = -1, RT = -2;
-    private static final int[] CHECKLIST = {SOUTH, EAST, WEST, NORTH, DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT,
-            LEFT_SHOULDER, RIGHT_SHOULDER, LT, RT, LEFT_STICK, RIGHT_STICK, BACK, GUIDE, START, MISC1, TOUCHPAD,
-            LEFT_PADDLE1, LEFT_PADDLE2, RIGHT_PADDLE1, RIGHT_PADDLE2, 21, 22, 23, 24, 25};
     private static final String CHIP = "-fx-padding: 2 8; -fx-background-radius: 4; -fx-border-radius: 4; -fx-border-width: 1;";
     private static final String CHIP_IDLE = CHIP + "-fx-border-color: #484f58; -fx-text-fill: #7d8590;";
     private static final String CHIP_TESTED = CHIP + "-fx-border-color: #3fb950; -fx-text-fill: #3fb950;";
@@ -109,18 +115,20 @@ public final class PadLabApp extends Application {
     private final ComboBox<PadItem> picker = new ComboBox<>();
     private final Label info = new Label();
     private final Label status = new Label();
+    private final PauseTransition statusReset = new PauseTransition(Duration.seconds(6));
+    private String sdlStatus = "";
 
     private final Slider deadzone = new Slider(0, 0.30, 0.08);
     private final Label deadzoneValue = new Label();
     private final Label leftReadout = mono();
     private final Label rightReadout = mono();
     private final Label triggerReadout = mono();
-    private final Label driftResult = new Label("Let go of both sticks, then start the test.");
+    private final Label driftResult = new Label(DRIFT_HINT);
     private final Label rumbleResult = new Label();
     private final Button circularityButton = new Button();
     private final Label circularityResult = new Label("Rotate each stick around its edge to trace its outer range.");
     private final Button rateButton = new Button("Measure polling rate (4 s)");
-    private final Label rateResult = new Label("Keep both sticks moving in circles while it measures.");
+    private final Label rateResult = new Label(RATE_HINT);
     private final Slider lowMotor = new Slider(0, 1, 0.6);
     private final Slider highMotor = new Slider(0, 1, 0.6);
 
@@ -136,6 +144,8 @@ public final class PadLabApp extends Application {
     private double peakL, peakR;
     private long driftEnds;          // 0 when no test is running
     private double driftMaxL, driftMaxR;
+    private DriftResult drift;       // of the selected controller, null if not tested
+    private PollingRate rate;        // the same
     private final CircularityTest circleL = new CircularityTest();
     private final CircularityTest circleR = new CircularityTest();
     private boolean circularityRunning;
@@ -174,9 +184,10 @@ public final class PadLabApp extends Application {
                     "Linux: sudo apt install libsdl3-0 · macOS: brew install sdl3 · Windows: put SDL3.dll next to the app");
             System.err.println(startupError);
         } else {
-            status.setText(service.sdlLocation().equals(dev.padlab.sdl.Sdl3.BUILT_IN)
+            sdlStatus = (service.sdlLocation().equals(dev.padlab.sdl.Sdl3.BUILT_IN)
                     ? "SDL " + service.sdlVersion() + ", built into the app"
                     : "SDL " + service.sdlVersion() + ", loaded from " + service.sdlLocation());
+            status.setText(sdlStatus);
             new AnimationTimer() {
                 @Override
                 public void handle(long now) {
@@ -229,7 +240,13 @@ public final class PadLabApp extends Application {
 
     private MenuBar menuBar(Stage stage) {
         MenuItem quit = item("Quit", new KeyCodeCombination(KeyCode.Q, KeyCombination.SHORTCUT_DOWN), Platform::exit);
-        Menu file = new Menu("File", null, quit);
+        MenuItem save = item("Save test report…", new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN),
+                () -> saveReport(stage));
+        MenuItem copy = item("Copy test report", new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN,
+                KeyCombination.SHIFT_DOWN), this::copyReport);
+        save.disableProperty().bind(picker.valueProperty().isNull());
+        copy.disableProperty().bind(picker.valueProperty().isNull());
+        Menu file = new Menu("File", null, save, copy, new SeparatorMenuItem(), quit);
 
         Menu controller = new Menu("Controller", null,
                 item("Rumble 1 s", new KeyCodeCombination(KeyCode.R, KeyCombination.SHORTCUT_DOWN), this::rumble),
@@ -466,9 +483,61 @@ public final class PadLabApp extends Application {
 
     // ------------------------------------------------------------------ actions (buttons and menus)
 
+    /** Everything measured so far for the selected controller, or null if there is none. */
+    private TestReport report() {
+        PadItem sel = picker.getValue();
+        if (service == null || sel == null) return null;
+        GamepadState s = service.snapshot().stream().filter(p -> p.id() == sel.id()).findFirst().orElse(null);
+        ButtonTest buttons = buttonTests.get(sel.id());
+        if (s == null || buttons == null) return null;
+        return new TestReport(s, LocalDateTime.now(), AppInfo.version(), service.sdlVersion(),
+                AppInfo.details(service).get("OS"), drift, circleL, circleR, rate, buttons, peakL, peakR);
+    }
+
+    private void saveReport(Stage stage) {
+        TestReport report = report();
+        if (report == null) return;
+        String text = report.markdown();      // before the dialog: testing goes on behind it
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Save test report");
+        chooser.setInitialFileName(report.fileName());
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Markdown", "*.md"));
+        File file = chooser.showSaveDialog(stage);
+        if (file == null) return;
+        try {
+            Files.writeString(file.toPath(), text);
+            showStatus("Report saved to " + file, Styles.SUCCESS);
+        } catch (IOException e) {
+            showStatus("Could not save the report: " + e, Styles.DANGER);
+        }
+    }
+
+    private void copyReport() {
+        TestReport report = report();
+        if (report == null) return;
+        ClipboardContent c = new ClipboardContent();
+        c.putString(report.markdown());
+        Clipboard.getSystemClipboard().setContent(c);
+        showStatus("Report copied", Styles.SUCCESS);
+    }
+
+    /** Shows a message in the status bar for a few seconds, then the SDL version again. */
+    private void showStatus(String text, String style) {
+        status.setText(text);
+        status.getStyleClass().remove(Styles.TEXT_MUTED);     // it would hide the result's colour
+        setResultStyle(status, style);
+        statusReset.setOnFinished(e -> {
+            status.setText(sdlStatus);
+            setResultStyle(status, null);
+            if (!status.getStyleClass().contains(Styles.TEXT_MUTED)) status.getStyleClass().add(Styles.TEXT_MUTED);
+        });
+        statusReset.playFromStart();
+    }
+
     private void startDriftTest() {
         if (service == null) return;
         show(sticksTab);
+        drift = null;
         driftMaxL = driftMaxR = 0;
         driftEnds = System.nanoTime() + DRIFT_TEST_NANOS;
         driftResult.setText("Testing… don't touch the sticks.");
@@ -516,8 +585,8 @@ public final class PadLabApp extends Application {
         if (left != null) text.append(left);
         if (right != null) text.append(text.isEmpty() ? "" : "\n").append(right);
         boolean partial = circleL.coverage() < 1 || circleR.coverage() < 1;
-        boolean short_ = (left != null && circleL.minReach() < SHORT_REACH)
-                || (right != null && circleR.minReach() < SHORT_REACH);
+        boolean short_ = (left != null && circleL.minReach() < CircularityTest.SHORT_REACH)
+                || (right != null && circleR.minReach() < CircularityTest.SHORT_REACH);
         if (short_) {
             text.append("\nFalls short of full travel in some directions, so games may not register a full tilt there.");
         }
@@ -545,23 +614,28 @@ public final class PadLabApp extends Application {
             rateResult.setText("No controller selected.");
             return;
         }
+        rate = null;
         rateRunning = true;
         rateButton.setDisable(true);
         rateResult.setText("Measuring… keep both sticks moving in circles.");
         setResultStyle(rateResult, null);
-        service.measurePollingRate(sel.id(), RATE_TEST_NANOS, r -> Platform.runLater(() -> showPollingRate(r)));
+        service.measurePollingRate(sel.id(), RATE_TEST_NANOS, r -> Platform.runLater(() -> showPollingRate(sel.id(), r)));
     }
 
-    private void showPollingRate(PollingRate r) {
+    private void showPollingRate(int id, PollingRate r) {
         rateRunning = false;
         rateButton.setDisable(false);
         if (r == null) {
             rateResult.setText("The controller disconnected during the measurement.");
             setResultStyle(rateResult, Styles.DANGER);
+        } else if (!Objects.equals(id, lastSelectedId)) {
+            rateResult.setText(RATE_HINT);      // it measured a controller that's no longer selected
+            setResultStyle(rateResult, null);
         } else if (!r.usable()) {
             rateResult.setText("Not enough input to measure. Keep the sticks moving for the whole 4 seconds.");
             setResultStyle(rateResult, Styles.WARNING);
         } else {
+            rate = r;
             rateResult.setText(String.format(
                     "%.0f Hz: a report every %.2f ms%nRange %.2f–%.2f ms, jitter %.2f ms, %d reports",
                     r.hz(), r.medianMs(), r.minMs(), r.maxMs(), r.jitterMs(), r.reports()));
@@ -670,6 +744,16 @@ public final class PadLabApp extends Application {
             if (circularityRunning) toggleCircularityTest();
             circularityResult.setText("Rotate each stick around its edge to trace its outer range.");
             setResultStyle(circularityResult, null);
+            // Results belong to the controller they were measured on
+            drift = null;
+            driftEnds = 0;
+            driftResult.setText(DRIFT_HINT);
+            setResultStyle(driftResult, null);
+            rate = null;
+            if (!rateRunning) {
+                rateResult.setText(RATE_HINT);
+                setResultStyle(rateResult, null);
+            }
             logDirty = true;
             pauseButton.setSelected(false);
         }
@@ -746,7 +830,7 @@ public final class PadLabApp extends Application {
         if (!key.equals(checklistKey)) {
             checklistKey = key;
             chips.clear();
-            for (int b : CHECKLIST) {
+            for (int b : ButtonTest.ORDER) {
                 boolean has = b == LT || b == RT ? s.triggers() : s.present()[b];
                 if (!has) continue;
                 String name = b == LT ? s.triggerName(0) : b == RT ? s.triggerName(1) : s.buttonName(b);
@@ -792,7 +876,7 @@ public final class PadLabApp extends Application {
             logSummary.setText(t.presses() + (t.presses() == 1 ? " press" : " presses") + ", no chatter");
             setResultStyle(logSummary, Styles.SUCCESS);
         } else {
-            String which = Arrays.stream(CHECKLIST).filter(b -> b >= 0 && t.chatter(b) > 0)
+            String which = Arrays.stream(ButtonTest.ORDER).filter(b -> b >= 0 && t.chatter(b) > 0)
                     .mapToObj(b -> s.buttonName(b) + " ×" + t.chatter(b)).collect(Collectors.joining(", "));
             logSummary.setText(String.format("%d presses, %d chatter: %s", t.presses(), t.chatterTotal(), which));
             setResultStyle(logSummary, Styles.WARNING);
@@ -871,19 +955,22 @@ public final class PadLabApp extends Application {
     }
 
     private void finishDriftTest() {
-        double dz = deadzone.getValue();
-        double worst = Math.max(driftMaxL, driftMaxR);
+        drift = new DriftResult(driftMaxL, driftMaxR, deadzone.getValue());
         String verdict;
         String style;
-        if (worst < 0.03) {
-            verdict = "No drift.";
-            style = Styles.SUCCESS;
-        } else if (worst < dz) {
-            verdict = "Slight drift, hidden by your " + Math.round(dz * 100) + "% dead zone.";
-            style = Styles.WARNING;
-        } else {
-            verdict = "Drift is larger than the dead zone. Raise the dead zone or check the stick.";
-            style = Styles.DANGER;
+        switch (drift.verdict()) {
+            case NONE -> {
+                verdict = "No drift.";
+                style = Styles.SUCCESS;
+            }
+            case HIDDEN_BY_DEADZONE -> {
+                verdict = "Slight drift, hidden by your " + Math.round(drift.deadzone() * 100) + "% dead zone.";
+                style = Styles.WARNING;
+            }
+            default -> {
+                verdict = "Drift is larger than the dead zone. Raise the dead zone or check the stick.";
+                style = Styles.DANGER;
+            }
         }
         driftResult.setText(String.format("Max at rest: left %.1f%%, right %.1f%%. %s",
                 driftMaxL * 100, driftMaxR * 100, verdict));
