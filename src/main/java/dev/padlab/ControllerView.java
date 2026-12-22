@@ -27,6 +27,8 @@ public final class ControllerView {
 
     // Stick centres and radius; the circularity trace is drawn on the same scale
     private static final double LSX = 215, LSY = 170, RSX = 435, RSY = 295, STICK_R = 52;
+    // Touchpad (PlayStation); on other controllers the same spot is just a button outline
+    private static final double TPX = 300, TPY = 72, TPW = 120, TPH = 56;
 
     private final Canvas canvas = new Canvas(W, H);
 
@@ -99,7 +101,8 @@ public final class ControllerView {
         round(g, 410, 175, 12, s.pressed(START), "");
         round(g, 360, 150, 18, s.pressed(GUIDE), "⌂");
         round(g, 360, 205, 9, s.pressed(MISC1), "");
-        pad(g, 315, 82, 90, 32, s.pressed(TOUCHPAD), "");
+        pad(g, TPX, TPY, TPW, TPH, s.pressed(TOUCHPAD), "");
+        fingers(g, s.fingers());
         label(g, 310, 196, "back");
         label(g, 410, 196, "start");
 
@@ -116,6 +119,22 @@ public final class ControllerView {
     }
 
     // ------------------------------------------------------------------ shapes
+
+    /** A dot per finger on the touchpad, larger with more pressure, numbered from 1. */
+    private void fingers(GraphicsContext g, GamepadState.Finger[] fingers) {
+        for (int i = 0; i < fingers.length; i++) {
+            GamepadState.Finger f = fingers[i];
+            if (!f.down()) continue;
+            double x = TPX + Math.clamp(f.x(), 0, 1) * TPW;
+            double y = TPY + Math.clamp(f.y(), 0, 1) * TPH;
+            double r = 6 + 4 * Math.clamp(f.pressure(), 0, 1);
+            g.setFill(WARN);
+            g.fillOval(x - r, y - r, r * 2, r * 2);
+            g.setFill(BODY);
+            g.setFont(Font.font(null, FontWeight.BOLD, 10));
+            g.fillText(String.valueOf(i + 1), x, y);
+        }
+    }
 
     /** Outline of the furthest reach in each direction; gaps where no reach was recorded yet. */
     private void trace(GraphicsContext g, double cx, double cy, double[] reach) {

@@ -23,6 +23,10 @@ What it does today:
   125, 250 or 1000 Hz), with the range and jitter
 - Trigger range with peak markers (does a full press reach 100%?)
 - Rumble test for the main motors and the Xbox trigger motors
+- Motion sensors (PlayStation, Switch Pro and others with a gyroscope or accelerometer):
+  live rotation rates and acceleration, plus a 3D view of the controller's orientation.
+  Gravity keeps tilt accurate; yaw drifts slowly and has a reset button
+- Touchpad (PlayStation): each finger drawn on the controller, with position and pressure
 - Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
   Controller, View and Help menus; on macOS the menus go to the system menu bar
 - About window with versions, environment ("Copy details" for bug reports) and licenses
@@ -130,12 +134,15 @@ src/main/java/dev/padlab/
   GamepadState.java    immutable snapshot the UI reads
   CircularityTest.java furthest stick reach per direction, error against a circle
   PollingRate.java     report rate and jitter from event timestamps
+  Orientation.java     orientation from gyroscope + accelerometer (quaternion)
+  MotionView.java      3D view of the controller's orientation
   sdl/Sdl3.java        hand-written FFM bindings for the SDL3 functions used
   sdl/BuiltInSdl.java  address lookup for SDL3 linked into native builds
   sdl/SdlLinkage.java  build-time switch for the linked-in path
 src/main/c/padlab_sdl_table.c   SDL function address table (native builds)
 src/main/resources/icons/       app icon, 16–512 px (rendered from branding/padlab.svg)
-src/test/java/dev/padlab/       unit tests (mvn test)
+src/test/java/dev/padlab/       unit tests (mvn test), plus VirtualMotionPad, a manual
+                                test with a simulated motion controller (see its Javadoc)
 scripts/build-sdl3.sh           static SDL3 + table build
 scripts/render-icons.sh         re-renders the icon PNGs after editing the SVG
 ```

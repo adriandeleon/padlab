@@ -30,12 +30,27 @@ public final class GamepadService implements AutoCloseable {
     // SDL_EventType values for gamepad input, and offsets into SDL_Event
     private static final int EVENT_GAMEPAD_AXIS_MOTION = 0x650, EVENT_GAMEPAD_BUTTON_UP = 0x652;
     private static final long EVENT_TIMESTAMP = 8, EVENT_WHICH = 16;
+    private static final int EVENT_GAMEPAD_SENSOR_UPDATE = 0x659;
+    private static final long SENSOR_TYPE = 20, SENSOR_DATA = 24, SENSOR_TIMESTAMP = 40;
+    /** Longest step the orientation is integrated over, so a stall doesn't spin it. */
+    private static final double MAX_SENSOR_STEP = 0.1;
+
+    /** Per-controller sensor state; poller thread only. */
+    private static final class Sensors {
+        boolean hasAccel, hasGyro, gotAccel;
+        float accelRate, gyroRate;
+        final double[] accel = new double[3], gyro = new double[3];
+        final Orientation orientation = new Orientation();
+        long lastStep;      // sensor timestamp of the last orientation update, 0 for none
+        int touchpads;
+    }
 
     private final Sdl3 sdl;
     private final Thread thread;
     private final ConcurrentLinkedQueue<Runnable> commands = new ConcurrentLinkedQueue<>();
     private final Map<Integer, MemorySegment> open = new LinkedHashMap<>();   // poller thread only
     private final Map<Integer, int[]> power = new LinkedHashMap<>();          // poller thread only
+    private final Map<Integer, Sensors> sensors = new LinkedHashMap<>();      // poller thread only
     private volatile List<GamepadState> snapshot = List.of();
     private volatile boolean running = true;
 
@@ -151,6 +166,17 @@ public final class GamepadService implements AutoCloseable {
         });
     }
 
+    /** Levels the orientation estimate and zeroes its yaw. */
+    public void resetOrientation(int id) {
+        commands.add(() -> {
+            Sensors s = sensors.get(id);
+            if (s != null) {
+                s.orientation.reset();
+                s.lastStep = 0;
+            }
+        });
+    }
+
     private static int scale(double v) {
         return (int) Math.round(Math.clamp(v, 0, 1) * 65535);
     }
@@ -180,6 +206,7 @@ public final class GamepadService implements AutoCloseable {
                 // State is read directly below; events only matter for their timestamps.
                 while (sdl.pollEvent(event)) {
                     if (rateId >= 0) recordRateEvent(event);
+                    if (event.get(ValueLayout.JAVA_INT, 0) == EVENT_GAMEPAD_SENSOR_UPDATE) sensorEvent(event);
                 }
                 sdl.updateGamepads();
 
@@ -219,6 +246,30 @@ public final class GamepadService implements AutoCloseable {
         if (rateCount < rateTimes.length) rateTimes[rateCount++] = ts;
     }
 
+    private void sensorEvent(MemorySegment event) {
+        Sensors s = sensors.get(event.get(ValueLayout.JAVA_INT, EVENT_WHICH));
+        if (s == null) return;
+        int type = event.get(ValueLayout.JAVA_INT, SENSOR_TYPE);
+        long ts = event.get(ValueLayout.JAVA_LONG, SENSOR_TIMESTAMP);
+        if (ts == 0) ts = event.get(ValueLayout.JAVA_LONG, EVENT_TIMESTAMP);
+        double[] target = type == Sdl3.SENSOR_ACCEL ? s.accel : type == Sdl3.SENSOR_GYRO ? s.gyro : null;
+        if (target == null) return;
+        for (int i = 0; i < 3; i++) {
+            target[i] = event.get(ValueLayout.JAVA_FLOAT, SENSOR_DATA + 4L * i);
+        }
+        if (type == Sdl3.SENSOR_ACCEL) s.gotAccel = true;
+
+        // Step the orientation on gyroscope readings, or on accelerometer ones if there is no gyroscope.
+        boolean step = type == Sdl3.SENSOR_GYRO || !s.hasGyro;
+        if (!step) return;
+        if (s.lastStep != 0 && ts > s.lastStep) {
+            double dt = Math.min(MAX_SENSOR_STEP, (ts - s.lastStep) / 1e9);
+            double[] rates = s.hasGyro ? s.gyro : new double[3];
+            s.orientation.update(rates, s.hasAccel && s.gotAccel ? s.accel : null, dt);
+        }
+        s.lastStep = ts;
+    }
+
     private void checkRateDone(long now) {
         boolean gone = !open.containsKey(rateId);
         if (!gone && now < rateEnds) return;
@@ -238,6 +289,7 @@ public final class GamepadService implements AutoCloseable {
                 MemorySegment pad = sdl.openGamepad(id);
                 if (!pad.equals(MemorySegment.NULL)) {
                     open.put(id, pad);
+                    sensors.put(id, setUpSensors(pad));
                 }
             }
         }
@@ -245,10 +297,47 @@ public final class GamepadService implements AutoCloseable {
             if (!present.contains(e.getKey()) || !sdl.gamepadConnected(e.getValue())) {
                 sdl.closeGamepad(e.getValue());
                 power.remove(e.getKey());
+                sensors.remove(e.getKey());
                 return true;
             }
             return false;
         });
+    }
+
+    /** Turns on the accelerometer and gyroscope, if the controller has them. */
+    private Sensors setUpSensors(MemorySegment pad) {
+        Sensors s = new Sensors();
+        if (sdl.gamepadHasSensor(pad, Sdl3.SENSOR_ACCEL) && sdl.setGamepadSensorEnabled(pad, Sdl3.SENSOR_ACCEL, true)) {
+            s.hasAccel = true;
+            s.accelRate = sdl.getGamepadSensorDataRate(pad, Sdl3.SENSOR_ACCEL);
+        }
+        if (sdl.gamepadHasSensor(pad, Sdl3.SENSOR_GYRO) && sdl.setGamepadSensorEnabled(pad, Sdl3.SENSOR_GYRO, true)) {
+            s.hasGyro = true;
+            s.gyroRate = sdl.getGamepadSensorDataRate(pad, Sdl3.SENSOR_GYRO);
+        }
+        s.touchpads = sdl.getNumGamepadTouchpads(pad);
+        return s;
+    }
+
+    private static GamepadState.Motion motion(Sensors s) {
+        if (!s.hasAccel && !s.hasGyro) return null;
+        Orientation o = s.orientation;
+        return new GamepadState.Motion(s.hasAccel, s.hasGyro, s.accelRate, s.gyroRate,
+                s.accel.clone(), s.gyro.clone(), o.quaternion(),
+                o.pitchDegrees(), o.rollDegrees(), o.yawDegrees());
+    }
+
+    /** Fingers on the first touchpad. */
+    private GamepadState.Finger[] fingers(MemorySegment pad, Sensors s) {
+        if (s.touchpads == 0) return new GamepadState.Finger[0];
+        int n = Math.max(0, sdl.getNumGamepadTouchpadFingers(pad, 0));
+        GamepadState.Finger[] fingers = new GamepadState.Finger[n];
+        for (int i = 0; i < n; i++) {
+            float[] f = sdl.getGamepadTouchpadFinger(pad, 0, i);
+            fingers[i] = f == null ? new GamepadState.Finger(false, 0, 0, 0)
+                    : new GamepadState.Finger(f[0] != 0, f[1], f[2], f[3]);
+        }
+        return fingers;
     }
 
     private List<GamepadState> readAll(boolean refreshPower) {
@@ -267,8 +356,10 @@ public final class GamepadService implements AutoCloseable {
             int[] pw = refreshPower || !power.containsKey(id)
                     ? power.compute(id, (k, v) -> sdl.getGamepadPowerInfo(pad))
                     : power.get(id);
+            Sensors s = sensors.get(id);
             states.add(new GamepadState(id, sdl.getGamepadName(pad), sdl.getGamepadTypeName(pad),
-                    sdl.getGamepadVendor(pad), sdl.getGamepadProduct(pad), axes, buttons, pw[0], pw[1]));
+                    sdl.getGamepadVendor(pad), sdl.getGamepadProduct(pad), axes, buttons, pw[0], pw[1],
+                    motion(s), s.touchpads, fingers(pad, s)));
         }
         return List.copyOf(states);
     }
