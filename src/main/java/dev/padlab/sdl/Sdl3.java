@@ -46,7 +46,7 @@ public final class Sdl3 {
     private final MethodHandle getGamepads, openGamepad, closeGamepad, gamepadConnected, updateGamepads;
     private final MethodHandle getGamepadId, getGamepadName, getGamepadType, getGamepadStringForType;
     private final MethodHandle getGamepadVendor, getGamepadProduct, getGamepadPowerInfo;
-    private final MethodHandle getGamepadAxis, getGamepadButton, rumbleGamepad, rumbleGamepadTriggers;
+    private final MethodHandle getGamepadAxis, getGamepadButton, gamepadHasButton, gamepadHasAxis, rumbleGamepad, rumbleGamepadTriggers;
     private final MethodHandle gamepadHasSensor, setGamepadSensorEnabled, getGamepadSensorDataRate;
     private final MethodHandle getNumGamepadTouchpads, getNumGamepadTouchpadFingers, getGamepadTouchpadFinger;
 
@@ -76,6 +76,8 @@ public final class Sdl3 {
 
         getGamepadAxis = fn(lib, "SDL_GetGamepadAxis", FunctionDescriptor.of(JAVA_SHORT, ADDRESS, JAVA_INT));
         getGamepadButton = fn(lib, "SDL_GetGamepadButton", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT));
+        gamepadHasButton = fn(lib, "SDL_GamepadHasButton", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT));
+        gamepadHasAxis = fn(lib, "SDL_GamepadHasAxis", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT));
         rumbleGamepad = fn(lib, "SDL_RumbleGamepad",
                 FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_SHORT, JAVA_SHORT, JAVA_INT));
         rumbleGamepadTriggers = fn(lib, "SDL_RumbleGamepadTriggers",
@@ -326,6 +328,24 @@ public final class Sdl3 {
     public boolean getGamepadButton(MemorySegment pad, int button) {
         try {
             return (boolean) getGamepadButton.invokeExact(pad, button);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Whether the controller's mapping includes this button. */
+    public boolean gamepadHasButton(MemorySegment pad, int button) {
+        try {
+            return (boolean) gamepadHasButton.invokeExact(pad, button);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Whether the controller's mapping includes this axis. */
+    public boolean gamepadHasAxis(MemorySegment pad, int axis) {
+        try {
+            return (boolean) gamepadHasAxis.invokeExact(pad, axis);
         } catch (Throwable t) {
             throw rethrow(t);
         }

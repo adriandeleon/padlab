@@ -5,11 +5,13 @@ package dev.padlab;
  *
  * @param axes    raw SDL axis values, indexed by {@link #LEFT_X} .. {@link #RIGHT_TRIGGER}
  * @param buttons pressed state, indexed by SDL_GamepadButton
+ * @param present which buttons the controller has, indexed by SDL_GamepadButton
+ * @param triggers whether the controller has both analog triggers
  * @param power   SDL_PowerState (-1 error, 0 unknown, 1 on battery, 2 wired/no battery, 3 charging, 4 charged)
  * @param battery battery percent, or -1 if unknown
  */
 public record GamepadState(int id, String name, String type, int vendor, int product,
-                           short[] axes, boolean[] buttons, int power, int battery,
+                           short[] axes, boolean[] buttons, boolean[] present, boolean triggers, int power, int battery,
                            Motion motion, int touchpads, Finger[] fingers) {
 
     /**
@@ -51,6 +53,35 @@ public record GamepadState(int id, String name, String type, int vendor, int pro
         return buttons[button];
     }
 
+    /** The button's name on this kind of controller, such as "A", "Cross" or "View". */
+    public String buttonName(int button) {
+        boolean ps = isPlayStation(), nin = isNintendo();
+        return switch (button) {
+            case SOUTH -> ps ? "Cross" : nin ? "B" : "A";
+            case EAST -> ps ? "Circle" : nin ? "A" : "B";
+            case WEST -> ps ? "Square" : nin ? "Y" : "X";
+            case NORTH -> ps ? "Triangle" : nin ? "X" : "Y";
+            case BACK -> ps ? (type.equals("ps5") ? "Create" : "Share") : nin ? "−" : type.startsWith("xbox") ? "View" : "Back";
+            case GUIDE -> ps ? "PS" : nin ? "Home" : type.startsWith("xbox") ? "Xbox" : "Guide";
+            case START -> ps ? "Options" : nin ? "+" : type.startsWith("xbox") ? "Menu" : "Start";
+            case LEFT_STICK -> ps ? "L3" : "Left stick";
+            case RIGHT_STICK -> ps ? "R3" : "Right stick";
+            case LEFT_SHOULDER -> ps ? "L1" : nin ? "L" : "LB";
+            case RIGHT_SHOULDER -> ps ? "R1" : nin ? "R" : "RB";
+            case DPAD_UP -> "Up";
+            case DPAD_DOWN -> "Down";
+            case DPAD_LEFT -> "Left";
+            case DPAD_RIGHT -> "Right";
+            case MISC1 -> ps ? "Mic" : nin ? "Capture" : type.startsWith("xbox") ? "Share" : "Misc";
+            case RIGHT_PADDLE1 -> "Right paddle 1";
+            case LEFT_PADDLE1 -> "Left paddle 1";
+            case RIGHT_PADDLE2 -> "Right paddle 2";
+            case LEFT_PADDLE2 -> "Left paddle 2";
+            case TOUCHPAD -> "Touchpad";
+            default -> "Misc " + (button - TOUCHPAD + 1);
+        };
+    }
+
     public String powerText() {
         String pct = battery >= 0 ? battery + "%" : "";
         return switch (power) {
@@ -64,6 +95,12 @@ public record GamepadState(int id, String name, String type, int vendor, int pro
 
     public String vidPid() {
         return String.format("%04x:%04x", vendor, product);
+    }
+
+    /** "LT", "L2" or "ZL" for the left trigger (side 0), and the same for the right (side 1). */
+    public String triggerName(int side) {
+        String s = side == 0 ? "L" : "R";
+        return isNintendo() ? "Z" + s : isPlayStation() ? s + "2" : s + "T";
     }
 
     public boolean isPlayStation() {

@@ -14,6 +14,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuBar;
 import javafx.scene.control.MenuItem;
@@ -27,6 +29,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.HeaderBar;
 import javafx.scene.layout.HeaderDragType;
@@ -36,8 +39,14 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static dev.padlab.GamepadState.*;
 
@@ -48,6 +57,23 @@ public final class PadLabApp extends Application {
     private static final long RATE_TEST_NANOS = 4_000_000_000L;
     /** Below this reach in some direction, the stick falls short of full travel there. */
     private static final double SHORT_REACH = 0.97;
+
+    /** Order of the button checklist; the two triggers are {@link #LT} and {@link #RT}. */
+    private static final int LT = -1, RT = -2;
+    private static final int[] CHECKLIST = {SOUTH, EAST, WEST, NORTH, DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT,
+            LEFT_SHOULDER, RIGHT_SHOULDER, LT, RT, LEFT_STICK, RIGHT_STICK, BACK, GUIDE, START, MISC1, TOUCHPAD,
+            LEFT_PADDLE1, LEFT_PADDLE2, RIGHT_PADDLE1, RIGHT_PADDLE2, 21, 22, 23, 24, 25};
+    private static final String CHIP = "-fx-padding: 2 8; -fx-background-radius: 4; -fx-border-radius: 4; -fx-border-width: 1;";
+    private static final String CHIP_IDLE = CHIP + "-fx-border-color: #484f58; -fx-text-fill: #7d8590;";
+    private static final String CHIP_TESTED = CHIP + "-fx-border-color: #3fb950; -fx-text-fill: #3fb950;";
+    private static final String CHIP_CHATTER = CHIP + "-fx-border-color: #d29922; -fx-text-fill: #d29922;";
+    private static final String CHIP_PRESSED = CHIP + "-fx-border-color: #2f81f7; -fx-background-color: #2f81f7; -fx-text-fill: white;";
+
+    private record Chip(Label label, int button) {
+    }
+
+    private record LogRow(String text, boolean chatter) {
+    }
 
     private record PadItem(int id, String name) {
         @Override
@@ -67,7 +93,7 @@ public final class PadLabApp extends Application {
     private final Label touchReadout = mono();
 
     private final TabPane tabs = new TabPane();
-    private Tab sticksTab, triggersTab, motionTab, touchpadTab, rumbleTab;
+    private Tab sticksTab, buttonsTab, motionTab, touchpadTab, rumbleTab;
     private final ComboBox<PadItem> picker = new ComboBox<>();
     private final Label info = new Label();
     private final Label status = new Label();
@@ -85,6 +111,15 @@ public final class PadLabApp extends Application {
     private final Label rateResult = new Label("Keep both sticks moving in circles while it measures.");
     private final Slider lowMotor = new Slider(0, 1, 0.6);
     private final Slider highMotor = new Slider(0, 1, 0.6);
+
+    private final Map<Integer, ButtonTest> buttonTests = new HashMap<>();   // per controller id
+    private final FlowPane checklist = new FlowPane(6, 6);
+    private final List<Chip> chips = new ArrayList<>();
+    private String checklistKey;       // which controller and layout the chips were built for
+    private final Label checklistSummary = new Label();
+    private final Label logSummary = new Label();
+    private final ListView<LogRow> log = new ListView<>();
+    private boolean logDirty = true;
 
     private double peakL, peakR;
     private long driftEnds;          // 0 when no test is running
@@ -196,6 +231,8 @@ public final class PadLabApp extends Application {
                         this::toggleCircularityTest),
                 item("Measure polling rate", new KeyCodeCombination(KeyCode.P, KeyCombination.SHORTCUT_DOWN),
                         this::measurePollingRate),
+                item("Restart button test", new KeyCodeCombination(KeyCode.B, KeyCombination.SHORTCUT_DOWN),
+                        this::restartButtonTest),
                 item("Reset trigger peaks", null, this::resetPeaks),
                 item("Reset orientation", null, this::resetOrientation));
 
@@ -205,7 +242,7 @@ public final class PadLabApp extends Application {
                 () -> stage.setFullScreen(!stage.isFullScreen()));
         Menu view = new Menu("View", null,
                 item("Sticks", new KeyCodeCombination(KeyCode.DIGIT1, KeyCombination.SHORTCUT_DOWN), () -> show(sticksTab)),
-                item("Triggers", new KeyCodeCombination(KeyCode.DIGIT2, KeyCombination.SHORTCUT_DOWN), () -> show(triggersTab)),
+                item("Buttons", new KeyCodeCombination(KeyCode.DIGIT2, KeyCombination.SHORTCUT_DOWN), () -> show(buttonsTab)),
                 item("Motion", new KeyCodeCombination(KeyCode.DIGIT3, KeyCombination.SHORTCUT_DOWN), () -> show(motionTab)),
                 item("Touchpad", new KeyCodeCombination(KeyCode.DIGIT4, KeyCombination.SHORTCUT_DOWN), () -> show(touchpadTab)),
                 item("Rumble", new KeyCodeCombination(KeyCode.DIGIT5, KeyCombination.SHORTCUT_DOWN), () -> show(rumbleTab)),
@@ -259,6 +296,33 @@ public final class PadLabApp extends Application {
         resetPeaks.getStyleClass().add(Styles.SMALL);
         resetPeaks.setOnAction(e -> resetPeaks());
 
+        // Buttons
+        Button restart = new Button("Start over");
+        restart.getStyleClass().add(Styles.SMALL);
+        restart.setOnAction(e -> restartButtonTest());
+        HBox checklistRow = new HBox(8, checklistSummary, new javafx.scene.layout.Region(), restart);
+        HBox.setHgrow(checklistRow.getChildren().get(1), Priority.ALWAYS);
+        checklistRow.setAlignment(Pos.CENTER_LEFT);
+        Label checklistHint = new Label("Press every button and trigger once. Each turns green when it works, "
+                + "or orange if it chatters.");
+        Label chatterHint = new Label(String.format("Chatter is a press less than %d ms after the same button "
+                + "was released: too fast for a finger, so usually a worn switch.", ButtonTest.CHATTER_NANOS / 1_000_000));
+        for (Label l : List.of(checklistHint, chatterHint, logSummary)) l.setWrapText(true);
+        for (Label l : List.of(checklistHint, chatterHint)) l.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        log.setPrefHeight(240);
+        log.setMinHeight(160);
+        log.setFocusTraversable(false);
+        log.getStyleClass().add(Styles.DENSE);
+        log.setPlaceholder(new Label("Press any button."));
+        log.setCellFactory(v -> new ListCell<>() {
+            @Override
+            protected void updateItem(LogRow row, boolean empty) {
+                super.updateItem(row, empty);
+                setText(empty || row == null ? null : row.text());
+                setStyle(MONO + (row != null && row.chatter() ? "-fx-text-fill: -color-warning-fg;" : ""));
+            }
+        });
+
         // Rumble
         Button rumble = new Button("Rumble 1 s");
         rumble.getStyleClass().add(Styles.ACCENT);
@@ -272,14 +336,17 @@ public final class PadLabApp extends Application {
                 new Separator(), subheading("Drift"), driftButton, driftResult,
                 new Separator(), subheading("Circularity"), circularityButton, circularityResult,
                 new Separator(), subheading("Polling rate"), rateButton, rateResult);
-        triggersTab = tab("Triggers", triggerReadout, resetPeaks);
+        buttonsTab = tab("Buttons",
+                subheading("Checklist"), checklistRow, checklist, checklistHint,
+                new Separator(), subheading("Triggers"), triggerReadout, resetPeaks,
+                new Separator(), subheading("Log"), logSummary, log, chatterHint);
         motionTab = tab("Motion", motionView.node(), motionReadout, motionInfo, resetOrientation);
         touchpadTab = tab("Touchpad", touchReadout);
         rumbleTab = tab("Rumble",
                 labelled("Low-frequency motor", lowMotor), labelled("High-frequency motor", highMotor),
                 new HBox(8, rumble, triggers), rumbleResult);
 
-        tabs.getTabs().setAll(sticksTab, triggersTab, motionTab, touchpadTab, rumbleTab);
+        tabs.getTabs().setAll(sticksTab, buttonsTab, motionTab, touchpadTab, rumbleTab);
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         tabs.getStyleClass().add(Styles.DENSE);   // compact headers, so all five tabs fit side by side
         tabs.setPrefWidth(380);
@@ -426,8 +493,17 @@ public final class PadLabApp extends Application {
         if (service != null && sel != null) service.resetOrientation(sel.id());
     }
 
+    private void restartButtonTest() {
+        show(buttonsTab);
+        PadItem sel = picker.getValue();
+        if (sel == null) return;
+        ButtonTest t = buttonTests.get(sel.id());
+        if (t != null) t.clear();
+        logDirty = true;
+    }
+
     private void resetPeaks() {
-        show(triggersTab);
+        show(buttonsTab);
         peakL = peakR = 0;
     }
 
@@ -471,6 +547,19 @@ public final class PadLabApp extends Application {
         GamepadState s = sel == null ? null
                 : pads.stream().filter(p -> p.id() == sel.id()).findFirst().orElse(null);
 
+        // Button presses for every controller, so switching back keeps each one's results
+        for (GamepadService.ButtonEvent e : service.takeButtonEvents()) {
+            buttonTests.computeIfAbsent(e.id(), k -> new ButtonTest()).record(e.button(), e.down(), e.timestamp());
+            if (sel != null && e.id() == sel.id()) logDirty = true;
+        }
+        Set<Integer> connected = pads.stream().map(GamepadState::id).collect(Collectors.toSet());
+        buttonTests.keySet().retainAll(connected);
+        for (GamepadState p : pads) {      // triggers are axes, so they're read from the live state
+            ButtonTest t = buttonTests.computeIfAbsent(p.id(), k -> new ButtonTest());
+            t.trigger(0, p.axis(LEFT_TRIGGER));
+            t.trigger(1, p.axis(RIGHT_TRIGGER));
+        }
+
         if (!Objects.equals(lastSelectedId, sel == null ? null : sel.id())) {
             lastSelectedId = sel == null ? null : sel.id();
             peakL = peakR = 0;
@@ -480,6 +569,7 @@ public final class PadLabApp extends Application {
             if (circularityRunning) toggleCircularityTest();
             circularityResult.setText("Rotate each stick around its edge to trace its outer range.");
             setResultStyle(circularityResult, null);
+            logDirty = true;
         }
 
         if (s == null) {
@@ -491,6 +581,7 @@ public final class PadLabApp extends Application {
             updateTabs(null);
             showMotion(null);
             touchReadout.setText("");
+            showButtons(null, null);
             return;
         }
 
@@ -514,6 +605,8 @@ public final class PadLabApp extends Application {
         triggerReadout.setText(String.format("L %5.1f%%  peak %5.1f%%%nR %5.1f%%  peak %5.1f%%",
                 s.axis(LEFT_TRIGGER) * 100, peakL * 100, s.axis(RIGHT_TRIGGER) * 100, peakR * 100));
 
+        showButtons(s, buttonTests.get(s.id()));
+
         updateTabs(s);
         showMotion(s.motion());
         showTouchpad(s);
@@ -526,6 +619,85 @@ public final class PadLabApp extends Application {
                 finishDriftTest();
             }
         }
+    }
+
+    /** The checklist chips, and the log when it has changed. */
+    private void showButtons(GamepadState s, ButtonTest t) {
+        if (s == null) {
+            checklist.getChildren().clear();
+            chips.clear();
+            checklistKey = null;
+            checklistSummary.setText("No controller");
+            logSummary.setText("");
+            log.getItems().clear();
+            logDirty = true;
+            return;
+        }
+        String key = s.id() + Arrays.toString(s.present()) + s.triggers();
+        if (!key.equals(checklistKey)) {
+            checklistKey = key;
+            chips.clear();
+            for (int b : CHECKLIST) {
+                boolean has = b == LT || b == RT ? s.triggers() : s.present()[b];
+                if (!has) continue;
+                String name = b == LT ? s.triggerName(0) : b == RT ? s.triggerName(1) : s.buttonName(b);
+                chips.add(new Chip(new Label(name), b));
+            }
+            checklist.getChildren().setAll(chips.stream().map(Chip::label).toList());
+        }
+
+        int done = 0;
+        for (Chip chip : chips) {
+            int b = chip.button();
+            boolean pressed, tested, chatter;
+            if (b == LT || b == RT) {
+                int side = b == LT ? 0 : 1;
+                pressed = s.axis(side == 0 ? LEFT_TRIGGER : RIGHT_TRIGGER) >= ButtonTest.TRIGGER_TESTED;
+                tested = t.triggerTested(side);
+                chatter = false;
+            } else {
+                pressed = s.pressed(b);
+                tested = t.tested(b);
+                chatter = t.chatter(b) > 0;
+            }
+            if (tested) done++;
+            String style = pressed ? CHIP_PRESSED : chatter ? CHIP_CHATTER : tested ? CHIP_TESTED : CHIP_IDLE;
+            if (!style.equals(chip.label().getStyle())) chip.label().setStyle(style);
+        }
+        boolean all = !chips.isEmpty() && done == chips.size();
+        int chattering = (int) chips.stream().filter(c -> c.button() >= 0 && t.chatter(c.button()) > 0).count();
+        checklistSummary.setText(chips.isEmpty() ? "This controller reports no buttons"
+                : !all ? done + " of " + chips.size() + " tested"
+                : chattering == 0 ? "All " + done + " work"
+                : "All " + done + " tested, " + chattering + " chatter" + (chattering == 1 ? "s" : ""));
+        setResultStyle(checklistSummary, !all ? null : chattering == 0 ? Styles.SUCCESS : Styles.WARNING);
+
+        if (!logDirty) return;
+        logDirty = false;
+        List<LogRow> rows = t.entries().stream().map(e -> logRow(s, e)).toList();
+        log.getItems().setAll(rows);
+        if (t.presses() == 0) {
+            logSummary.setText("Every press and release shows here, newest first.");
+            setResultStyle(logSummary, null);
+        } else if (t.chatterTotal() == 0) {
+            logSummary.setText(t.presses() + (t.presses() == 1 ? " press" : " presses") + ", no chatter");
+            setResultStyle(logSummary, Styles.SUCCESS);
+        } else {
+            String which = Arrays.stream(CHECKLIST).filter(b -> b >= 0 && t.chatter(b) > 0)
+                    .mapToObj(b -> s.buttonName(b) + " ×" + t.chatter(b)).collect(Collectors.joining(", "));
+            logSummary.setText(String.format("%d presses, %d chatter: %s", t.presses(), t.chatterTotal(), which));
+            setResultStyle(logSummary, Styles.WARNING);
+        }
+    }
+
+    /** "  4.040  press    A  chatter 6 ms": time, what happened, which button, details. */
+    private static LogRow logRow(GamepadState s, ButtonTest.Entry e) {
+        String head = String.format("%7.3f  %-7s  %s", e.time() / 1e9, e.down() ? "press" : "release",
+                s.buttonName(e.button()));
+        if (!e.down()) {
+            return new LogRow(head + (e.held() >= 0 ? String.format("  %d ms", e.held() / 1_000_000) : ""), false);
+        }
+        return new LogRow(head + (e.chatter() ? String.format("  chatter %.0f ms", e.gap() / 1e6) : ""), e.chatter());
     }
 
     private void showMotion(GamepadState.Motion m) {
