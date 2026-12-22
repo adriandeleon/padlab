@@ -33,6 +33,9 @@ All notable changes to PadLab are listed here. The format follows
 - Test report (File menu; Ctrl+S to save, Ctrl+Shift+C to copy): a Markdown summary of
   everything measured for the selected controller, with problems listed first and
   skipped tests marked as not tested.
+- Suggested dead zones: the drift test now recommends one for each stick, from the drift
+  it measured plus a margin, with a button to copy them. If a stick rests too far off
+  centre for a dead zone to help, it says so instead. The test report has them too.
 - Installers: `.deb` and `.rpm` for Linux, `.dmg` for macOS and `.msi` for Windows. The
   Linux packages are signed with an OpenPGP key, and the `.dmg` is signed and notarized,
   so macOS opens it without a warning. The `.msi` is not signed. The `.dmg` replaces the

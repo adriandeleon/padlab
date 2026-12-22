@@ -20,7 +20,9 @@ What it does today:
   timestamped axis events. Each pixel column spans the lowest to highest value in its slice
   of time, so even a single-report glitch shows. Zoom ×10 shows noise near rest, and Pause
   freezes it to look closer
-- 3-second stick drift test
+- 3-second stick drift test that suggests a dead zone for each stick: the drift it measured
+  plus 3 points, at least 5%. "Copy dead zones" copies them as percentages and raw axis
+  values for a game's settings. Above 25% it suggests none and says the stick is too far off
 - Stick circularity test: rotate each stick around its edge and see the traced outline,
   the average error against a perfect circle and the shortest and longest reach
 - Polling-rate measurement: how often the controller sends input reports (for example

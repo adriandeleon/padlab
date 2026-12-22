@@ -119,9 +119,21 @@ class TestReportTest {
     }
 
     @Test
-    void driftVerdicts() {
-        assertEquals(DriftResult.Verdict.NONE, new DriftResult(0.01, 0.029, 0.08).verdict());
-        assertEquals(DriftResult.Verdict.HIDDEN_BY_DEADZONE, new DriftResult(0.05, 0.01, 0.08).verdict());
-        assertEquals(DriftResult.Verdict.BEYOND_DEADZONE, new DriftResult(0.01, 0.10, 0.08).verdict());
+    void deadZonesAreSuggestedPerStick() {
+        String m = report(new DriftResult(0.04, 0.01, 0.08), circle(1), circle(1), null, allPressed(), 1, 1).markdown();
+        assertTrue(m.contains("| Left | 4.0% | 7% |"), m);
+        assertTrue(m.contains("| Right | 1.0% | 5% |"), m);
+        assertTrue(m.contains("- No problems found in the tests that were run."), m);
+    }
+
+    @Test
+    void aStickTooFarOffIsAProblemWhateverTheDeadZone() {
+        String m = report(new DriftResult(1, 0.01, 0.08), circle(1), circle(1), null, allPressed(), 1, 1).markdown();
+        assertTrue(m.contains("| Left | 100.0% | none, too far off centre |"), m);
+        assertTrue(m.contains("- **Stick drift**: left 100.0%, right 1.0% at rest, beyond the 8% dead zone. "
+                + "The left stick is too far off centre for a dead zone to fix."), m);
+        m = report(new DriftResult(0.25, 0.26, 0.30), circle(1), circle(1), null, allPressed(), 1, 1).markdown();
+        assertTrue(m.contains("- **Stick drift**: left 25.0%, right 26.0% at rest, hidden by the 30% dead zone. "
+                + "Both sticks are too far off centre for a dead zone to fix."), m);
     }
 }
