@@ -20,14 +20,19 @@ All notable changes to PadLab are listed here. The format follows
   (also in the Controller menu) zeroes it.
 - Touchpad section: each finger on a PlayStation touchpad is drawn on the controller
   and listed with its position and pressure.
-- Unit tests for the circularity, polling-rate and orientation calculations.
+- Button test, in a new Buttons tab: a checklist of every button and trigger the
+  controller has, ticked off as you press them, and a log of each press and release
+  with its time and how long it was held. Presses less than 20 ms after the same
+  button's release are flagged as chatter, the sign of a worn switch. Each connected
+  controller keeps its own results; "Restart button test" (Ctrl+B) clears them.
+- Unit tests for the circularity, polling-rate, orientation and button-test calculations.
 
 ### Changed
 
-- The side panel is split into tabs (Sticks, Triggers, Motion, Touchpad, Rumble)
+- The side panel is split into tabs (Sticks, Buttons, Motion, Touchpad, Rumble)
   instead of one long scrolling list. Ctrl+1 to Ctrl+5 switch tabs (also in the View
   menu), starting a test opens its tab, and Motion and Touchpad are greyed out for
-  controllers without them.
+  controllers without them. The trigger readouts and peaks are on the Buttons tab.
 
 ## [0.1.0] - 2026-12-21
 

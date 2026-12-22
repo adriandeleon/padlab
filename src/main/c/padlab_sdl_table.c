@@ -21,6 +21,7 @@ static const struct { const char *name; void *addr; } TABLE[] = {
     E(SDL_GetGamepadID), E(SDL_GetGamepadName), E(SDL_GetGamepadType),
     E(SDL_GetGamepadStringForType), E(SDL_GetGamepadVendor), E(SDL_GetGamepadProduct),
     E(SDL_GetGamepadPowerInfo), E(SDL_GetGamepadAxis), E(SDL_GetGamepadButton),
+    E(SDL_GamepadHasButton), E(SDL_GamepadHasAxis),
     E(SDL_RumbleGamepad), E(SDL_RumbleGamepadTriggers),
     E(SDL_GamepadHasSensor), E(SDL_SetGamepadSensorEnabled), E(SDL_GetGamepadSensorDataRate),
     E(SDL_GetNumGamepadTouchpads), E(SDL_GetNumGamepadTouchpadFingers), E(SDL_GetGamepadTouchpadFinger),

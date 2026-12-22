@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -28,12 +29,27 @@ public final class GamepadService implements AutoCloseable {
     private static final long FAST_POLL_NANOS = TimeUnit.MICROSECONDS.toNanos(250);
 
     // SDL_EventType values for gamepad input, and offsets into SDL_Event
-    private static final int EVENT_GAMEPAD_AXIS_MOTION = 0x650, EVENT_GAMEPAD_BUTTON_UP = 0x652;
-    private static final long EVENT_TIMESTAMP = 8, EVENT_WHICH = 16;
+    private static final int EVENT_GAMEPAD_AXIS_MOTION = 0x650, EVENT_GAMEPAD_BUTTON_DOWN = 0x651,
+            EVENT_GAMEPAD_BUTTON_UP = 0x652;
+    private static final long EVENT_TIMESTAMP = 8, EVENT_WHICH = 16, BUTTON_INDEX = 20, BUTTON_DOWN = 21;
+    /** Button events kept for the UI before the oldest are dropped, if it stops reading them. */
+    private static final int MAX_BUTTON_EVENTS = 4096;
     private static final int EVENT_GAMEPAD_SENSOR_UPDATE = 0x659;
     private static final long SENSOR_TYPE = 20, SENSOR_DATA = 24, SENSOR_TIMESTAMP = 40;
     /** Longest step the orientation is integrated over, so a stall doesn't spin it. */
     private static final double MAX_SENSOR_STEP = 0.1;
+
+    /**
+     * A button press or release, as SDL reported it.
+     *
+     * @param timestamp SDL's event time in nanoseconds; only differences between events are meaningful
+     */
+    public record ButtonEvent(int id, int button, boolean down, long timestamp) {
+    }
+
+    /** Which buttons and triggers a controller has; fixed while it is connected. */
+    private record Layout(boolean[] buttons, boolean triggers) {
+    }
 
     /** Per-controller sensor state; poller thread only. */
     private static final class Sensors {
@@ -51,6 +67,9 @@ public final class GamepadService implements AutoCloseable {
     private final Map<Integer, MemorySegment> open = new LinkedHashMap<>();   // poller thread only
     private final Map<Integer, int[]> power = new LinkedHashMap<>();          // poller thread only
     private final Map<Integer, Sensors> sensors = new LinkedHashMap<>();      // poller thread only
+    private final Map<Integer, Layout> layouts = new LinkedHashMap<>();       // poller thread only
+    private final ConcurrentLinkedQueue<ButtonEvent> buttonEvents = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger buttonEventCount = new AtomicInteger();
     private volatile List<GamepadState> snapshot = List.of();
     private volatile boolean running = true;
 
@@ -118,6 +137,17 @@ public final class GamepadService implements AutoCloseable {
     /** Latest state of every connected controller, in connection order. */
     public List<GamepadState> snapshot() {
         return snapshot;
+    }
+
+    /** Button presses and releases since the last call, oldest first, for every controller. */
+    public List<ButtonEvent> takeButtonEvents() {
+        List<ButtonEvent> events = new ArrayList<>();
+        ButtonEvent e;
+        while ((e = buttonEvents.poll()) != null) {
+            buttonEventCount.decrementAndGet();
+            events.add(e);
+        }
+        return events;
     }
 
     /**
@@ -206,7 +236,9 @@ public final class GamepadService implements AutoCloseable {
                 // State is read directly below; events only matter for their timestamps.
                 while (sdl.pollEvent(event)) {
                     if (rateId >= 0) recordRateEvent(event);
-                    if (event.get(ValueLayout.JAVA_INT, 0) == EVENT_GAMEPAD_SENSOR_UPDATE) sensorEvent(event);
+                    int type = event.get(ValueLayout.JAVA_INT, 0);
+                    if (type == EVENT_GAMEPAD_SENSOR_UPDATE) sensorEvent(event);
+                    else if (type == EVENT_GAMEPAD_BUTTON_DOWN || type == EVENT_GAMEPAD_BUTTON_UP) buttonEvent(event);
                 }
                 sdl.updateGamepads();
 
@@ -244,6 +276,18 @@ public final class GamepadService implements AutoCloseable {
         // Events from one report share a timestamp: count the report once.
         if (rateCount > 0 && rateTimes[rateCount - 1] == ts) return;
         if (rateCount < rateTimes.length) rateTimes[rateCount++] = ts;
+    }
+
+    private void buttonEvent(MemorySegment event) {
+        int id = event.get(ValueLayout.JAVA_INT, EVENT_WHICH);
+        if (!open.containsKey(id)) return;
+        if (buttonEventCount.incrementAndGet() > MAX_BUTTON_EVENTS) {
+            if (buttonEvents.poll() != null) buttonEventCount.decrementAndGet();
+        }
+        buttonEvents.add(new ButtonEvent(id,
+                Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, BUTTON_INDEX)),
+                event.get(ValueLayout.JAVA_BOOLEAN, BUTTON_DOWN),
+                event.get(ValueLayout.JAVA_LONG, EVENT_TIMESTAMP)));
     }
 
     private void sensorEvent(MemorySegment event) {
@@ -290,6 +334,7 @@ public final class GamepadService implements AutoCloseable {
                 if (!pad.equals(MemorySegment.NULL)) {
                     open.put(id, pad);
                     sensors.put(id, setUpSensors(pad));
+                    layouts.put(id, layout(pad));
                 }
             }
         }
@@ -298,10 +343,18 @@ public final class GamepadService implements AutoCloseable {
                 sdl.closeGamepad(e.getValue());
                 power.remove(e.getKey());
                 sensors.remove(e.getKey());
+                layouts.remove(e.getKey());
                 return true;
             }
             return false;
         });
+    }
+
+    private Layout layout(MemorySegment pad) {
+        boolean[] buttons = new boolean[GamepadState.BUTTON_COUNT];
+        for (int b = 0; b < buttons.length; b++) buttons[b] = sdl.gamepadHasButton(pad, b);
+        return new Layout(buttons, sdl.gamepadHasAxis(pad, GamepadState.LEFT_TRIGGER)
+                && sdl.gamepadHasAxis(pad, GamepadState.RIGHT_TRIGGER));
     }
 
     /** Turns on the accelerometer and gyroscope, if the controller has them. */
@@ -357,8 +410,9 @@ public final class GamepadService implements AutoCloseable {
                     ? power.compute(id, (k, v) -> sdl.getGamepadPowerInfo(pad))
                     : power.get(id);
             Sensors s = sensors.get(id);
+            Layout layout = layouts.get(id);
             states.add(new GamepadState(id, sdl.getGamepadName(pad), sdl.getGamepadTypeName(pad),
-                    sdl.getGamepadVendor(pad), sdl.getGamepadProduct(pad), axes, buttons, pw[0], pw[1],
+                    sdl.getGamepadVendor(pad), sdl.getGamepadProduct(pad), axes, buttons, layout.buttons(), layout.triggers(), pw[0], pw[1],
                     motion(s), s.touchpads, fingers(pad, s)));
         }
         return List.copyOf(states);

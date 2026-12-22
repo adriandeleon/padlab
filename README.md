@@ -21,6 +21,10 @@ What it does today:
   the average error against a perfect circle and the shortest and longest reach
 - Polling-rate measurement: how often the controller sends input reports (for example
   125, 250 or 1000 Hz), with the range and jitter
+- Button test: a checklist of every button and trigger the controller has, ticked off as
+  you press them, and a log of each press and release with timestamps and how long it
+  was held. It flags chatter: a press less than 20 ms after the same button's release,
+  which usually means a worn switch registering one press as several
 - Trigger range with peak markers (does a full press reach 100%?)
 - Rumble test for the main motors and the Xbox trigger motors
 - Motion sensors (PlayStation, Switch Pro and others with a gyroscope or accelerometer):
@@ -29,13 +33,13 @@ What it does today:
 - Touchpad (PlayStation): each finger drawn on the controller, with position and pressure
 - Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
   Controller, View and Help menus; on macOS the menus go to the system menu bar
-- Side panel in tabs: Sticks, Triggers, Motion, Touchpad and Rumble. Motion and
+- Side panel in tabs: Sticks, Buttons, Motion, Touchpad and Rumble. Motion and
   Touchpad are greyed out for controllers that don't have them
 - About window with versions, environment ("Copy details" for bug reports) and licenses
 
 Keyboard shortcuts: Ctrl+1 to Ctrl+5 switch tabs, Ctrl+R rumble, Ctrl+D drift test,
-Ctrl+T circularity test, Ctrl+P polling rate, F11 full screen, F1 About, Ctrl+Q quit
-(Cmd on macOS). Starting a test from the menu or a shortcut opens its tab.
+Ctrl+T circularity test, Ctrl+P polling rate, Ctrl+B restart the button test,
+F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS). Starting a test from the menu or a shortcut opens its tab.
 
 The polling rate comes from the timestamps SDL gives each input event, and SDL only
 sends events when something changes, so keep the sticks moving while it measures. On
@@ -135,6 +139,7 @@ src/main/java/dev/padlab/
   AppInfo.java         version and environment details
   GamepadService.java  owns SDL3; polls all controllers at 250 Hz on one thread
   GamepadState.java    immutable snapshot the UI reads
+  ButtonTest.java      button checklist and press log, with chatter detection
   CircularityTest.java furthest stick reach per direction, error against a circle
   PollingRate.java     report rate and jitter from event timestamps
   Orientation.java     orientation from gyroscope + accelerometer (quaternion)
