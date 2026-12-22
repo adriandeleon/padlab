@@ -1,20 +1,33 @@
 name: Build
 
-# Builds the native executable on Linux, macOS and Windows for every push and pull
-# request. Pushing a tag like v0.1.0 also publishes the archives as a GitHub release.
+# Builds the native executable and its installers on Linux, macOS and Windows for every
+# push and pull request. release.yml calls this workflow for releases, with `release: true`,
+# which signs and notarizes the macOS build; otherwise nothing here is signed.
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Sign and notarize the macOS build
+        type: boolean
+        default: false
+    secrets:
+      MACOS_CERT_P12:
+      MACOS_CERT_PASSWORD:
+      APPLE_API_KEY_P8:
+      APPLE_API_KEY_ID:
+      APPLE_API_ISSUER:
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # github.workflow is the caller's name, so a release never shares a group with a push.
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -25,9 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, name: linux-x64,     exe: padlab,     archive: tar.gz }
-          - { os: macos-15,     name: macos-arm64,   exe: padlab,     archive: tar.gz }
-          - { os: windows-2025, name: windows-x64,   exe: padlab.exe, archive: zip }
+          - { os: ubuntu-24.04, name: linux-x64,   image: PadLab,     exe: bin/PadLab }
+          - { os: macos-15,     name: macos-arm64, image: PadLab.app, exe: Contents/MacOS/PadLab }
+          - { os: windows-2025, name: windows-x64, image: PadLab,     exe: PadLab.exe }
     defaults:
       run:
         shell: bash
@@ -48,7 +61,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential zlib1g-dev libgtk-3-dev libxtst-dev libgl1-mesa-dev \
-            cmake ninja-build libudev-dev libdbus-1-dev
+            cmake ninja-build libudev-dev libdbus-1-dev \
+            fakeroot rpm xvfb x11-utils desktop-file-utils
+
+      # jpackage builds the msi with WiX. Pinned: the PATH line names 3.14.
+      - name: Install WiX
+        if: runner.os == 'Windows'
+        run: |
+          choco install wixtoolset --version 3.14.1.20250415 --no-progress -y
+          printf '%s\n' 'C:\Program Files (x86)\WiX Toolset v3.14\bin' >> "$GITHUB_PATH"
+
+      - name: Import signing certificate (macOS)
+        id: macsign
+        if: inputs.release && runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+        run: scripts/ci-signing-credentials.sh
 
       - name: Cache SDL3 builds
         uses: actions/cache@v6
@@ -58,6 +89,13 @@ jobs:
             build/sdl3-shared
           key: sdl3-${{ matrix.name }}-${{ hashFiles('scripts/build-sdl3.sh') }}
 
+      # native-image reads NATIVE_IMAGE_OPTIONS; the linker takes a .res like an object file.
+      - name: Compile the icon (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          scripts/windows-native-deps.sh icon build/padlab.res
+          echo "NATIVE_IMAGE_OPTIONS=-H:+UnlockExperimentalVMOptions -H:NativeLinkerOption=$(cygpath -m "$PWD/build/padlab.res")" >> "$GITHUB_ENV"
+
       # On Linux this also builds the static SDL3 and links it in.
       - name: Build native executable
         run: mvn -B -ntp -Pnative package
@@ -66,7 +104,11 @@ jobs:
         if: runner.os != 'Linux'
         run: scripts/build-sdl3.sh --shared target
 
-      - name: Smoke test
+      - name: Copy the Visual C++ runtime
+        if: runner.os == 'Windows'
+        run: scripts/windows-native-deps.sh runtime target
+
+      - name: Check that SDL3 is linked in
         if: runner.os == 'Linux'
         run: |
           file target/padlab
@@ -75,45 +117,84 @@ jobs:
             exit 1
           fi
 
-      - name: Package
+      # The version comes from the jar's name, which Maven takes from the pom.
+      - name: Build the app image and installers
+        run: |
+          version="$(basename target/padlab-*.jar .jar)"
+          version="${version#padlab-}"
+          scripts/build-app-image.sh target "$version" target/image
+          scripts/build-installers.sh "target/image/${{ matrix.image }}" "$version" "${{ matrix.name }}" dist
+
+      # The app without an installer. macOS has only the dmg: a loose executable cannot carry
+      # a notarization ticket.
+      - name: Build the archive
+        if: runner.os != 'macOS'
         run: |
           dir="padlab-${{ matrix.name }}"
-          mkdir -p "dist/$dir"
-          cp "target/${{ matrix.exe }}" LICENSE THIRD-PARTY-NOTICES.md README.md "dist/$dir/"
-          shopt -s nullglob
-          for lib in target/*.dll target/*.dylib target/*.so*; do cp "$lib" "dist/$dir/"; done
-          cd dist
-          if [[ "${{ matrix.archive }}" == zip ]]; then
-            7z a -tzip "$dir.zip" "$dir" > /dev/null
+          mkdir -p "target/archive/$dir"
+          cp LICENSE THIRD-PARTY-NOTICES.md README.md "target/archive/$dir/"
+          cd target/archive
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp ../padlab.exe ../*.dll "$dir/"
+            7z a -tzip "$GITHUB_WORKSPACE/dist/$dir.zip" "$dir" > /dev/null
           else
-            tar -czf "$dir.tar.gz" "$dir"
+            cp ../padlab "$dir/"
+            tar -czf "$GITHUB_WORKSPACE/dist/$dir.tar.gz" "$dir"
           fi
-          ls -la
+
+      # The deb installed by apt, which resolves its dependencies, and run from /opt.
+      - name: Install and start the deb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y "./dist/padlab-${{ matrix.name }}.deb"
+          desktop-file-validate /usr/share/applications/padlab.desktop
+          xvfb-run -a scripts/smoke-test.sh /usr/bin/padlab
+          sudo apt-get remove -y padlab
+          test ! -e /usr/bin/padlab
+
+      - name: Install and start the rpm on Fedora
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/src:ro" fedora:43 bash -euc '
+            dnf install -y -q "/src/dist/padlab-${{ matrix.name }}.rpm" xorg-x11-server-Xvfb xwininfo xauth mesa-dri-drivers dejavu-sans-fonts
+            xvfb-run -a /src/scripts/smoke-test.sh /opt/padlab/bin/PadLab'
+
+      - name: Start the app
+        if: runner.os != 'Linux'
+        run: scripts/smoke-test.sh "target/image/${{ matrix.image }}/${{ matrix.exe }}"
+
+      - name: Install and start the msi
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-Item dist/*.msi).FullName
+          $log = Join-Path $env:RUNNER_TEMP 'msi.log'
+          $run = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "msiexec exited with $($run.ExitCode)" }
+          $exe = @("$env:LOCALAPPDATA\PadLab", "$env:LOCALAPPDATA\Programs\PadLab", "$env:ProgramFiles\PadLab") |
+              ForEach-Object { Join-Path $_ 'PadLab.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { Get-Content $log -Tail 80; throw 'installed, but no PadLab.exe where jpackage installs' }
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/smoke-test.sh ($exe -replace '\\', '/')
+          if ($LASTEXITCODE -ne 0) { throw 'the installed app did not start' }
+
+      - name: Sign and notarize the dmg (macOS)
+        if: inputs.release && runner.os == 'macOS'
+        timeout-minutes: 40
+        env:
+          PADLAB_NOTARIZE: ${{ steps.macsign.outputs.notarize }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/notarize-mac.sh "dist/padlab-${{ matrix.name }}.dmg"
 
       - uses: actions/upload-artifact@v7
         with:
           name: padlab-${{ matrix.name }}
-          path: dist/padlab-${{ matrix.name }}.${{ matrix.archive }}
+          path: dist/*
           if-no-files-found: error
 
-  release:
-    name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: native
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "PadLab $GITHUB_REF_NAME" \
-            --generate-notes
+      # The keychain holds the private key.
+      - name: Remove the signing keychain (macOS)
+        if: always() && env.PADLAB_MAC_KEYCHAIN != ''
+        run: security delete-keychain "$PADLAB_MAC_KEYCHAIN" || true

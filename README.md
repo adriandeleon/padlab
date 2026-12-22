@@ -112,27 +112,60 @@ in `src/main/resources/META-INF/native-image/dev.padlab/padlab/reachability-meta
 macOS and Windows native builds are set up to load SDL3 dynamically for now; linking
 it in there needs the same static build plus each platform's linker flags.
 
+## Install
+
+Each [release](https://github.com/adriandeleon/padlab/releases) from 0.2.0 on has:
+
+| System | File | Signed |
+|---|---|---|
+| Debian, Ubuntu (x64) | `padlab-linux-x64.deb` | OpenPGP |
+| Fedora, openSUSE (x64) | `padlab-linux-x64.rpm` | OpenPGP |
+| macOS (Apple Silicon) | `padlab-macos-arm64.dmg` | Developer ID, notarized by Apple |
+| Windows (x64) | `padlab-windows-x64.msi` | no: SmartScreen warns, choose More info → Run anyway |
+
+There is also the app without an installer, as `padlab-linux-x64.tar.gz` and
+`padlab-windows-x64.zip`. To check a Linux download, get its `.asc` file and
+`padlab-signing-key.asc` from the same release:
+
+```bash
+gpg --import padlab-signing-key.asc
+gpg --verify padlab-linux-x64.deb.asc padlab-linux-x64.deb
+```
+
 ## CI and releases
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml) builds the native app on
-Linux (x64), macOS (Apple Silicon) and Windows (x64) for every push to `main` and every
-pull request, and uploads `padlab-<platform>` archives as workflow artifacts. Each
-archive holds the executable, LICENSE, THIRD-PARTY-NOTICES.md and this README; the
-macOS and Windows ones also include the SDL3 library next to the executable.
+[`.github/workflows/build.yml`](.github/workflows/build.yml) builds the native app and its
+installers on Linux (x64), macOS (Apple Silicon) and Windows (x64) for every push to `main`
+and every pull request, starts what it built, and uploads the files as workflow artifacts.
+Those builds are not signed.
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) runs the same build for a
+release, signs the `.dmg`, `.deb` and `.rpm`, and publishes. Run it by hand first: that is a
+dry run, which does everything except publish.
+
+```bash
+gh workflow run release.yml
+```
 
 To publish a release, move the `Unreleased` entries in [CHANGELOG.md](CHANGELOG.md)
 under a new version heading, set the same version in `pom.xml`, commit, then push a
-version tag:
+version tag (the workflow stops if the three disagree):
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-The workflow then attaches the three archives to a GitHub release for that tag.
+### Signing
 
-The macOS build is not signed or notarized, so macOS blocks it on first launch:
-right-click → Open, or run `xattr -d com.apple.quarantine padlab`.
+The workflow reads these repository secrets. A tag fails without them; a dry run signs with
+throwaway keys instead and skips notarization.
+
+| Secrets | For |
+|---|---|
+| `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD` | Developer ID signature of the `.dmg` |
+| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | Apple notarization |
+| `LINUX_GPG_KEY`, `LINUX_GPG_PASSPHRASE` | `.deb` and `.rpm`; must be the key in `packaging/linux/signing-key.asc` |
 
 The startup warning `Unsupported JavaFX configuration: classes were loaded from
 'unnamed module'` is expected when JavaFX runs from the class path, and is harmless.
@@ -165,7 +198,12 @@ src/main/resources/icons/       app icon, 16–512 px (rendered from branding/pa
 src/test/java/dev/padlab/       unit tests (mvn test), plus VirtualMotionPad, a manual
                                 test with a simulated motion controller (see its Javadoc)
 scripts/build-sdl3.sh           static SDL3 + table build
-scripts/render-icons.sh         re-renders the icon PNGs after editing the SVG
+scripts/render-icons.sh         re-renders the app and installer icons after editing the SVG
+scripts/build-app-image.sh      puts the native executable in a jpackage app image
+scripts/build-installers.sh     wraps the app image into .deb and .rpm, .dmg or .msi
+scripts/sign-*.sh, notarize-mac.sh, check-linux-signatures.sh   release signing
+scripts/smoke-test.sh           starts a packaged app and checks that it comes up
+packaging/                      menu entry, install scripts, entitlements, installer icons
 ```
 
 All SDL calls happen on the `sdl-gamepad-poller` thread. The UI reads the latest

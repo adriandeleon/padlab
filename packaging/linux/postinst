@@ -1,0 +1,33 @@
+#!/bin/sh
+# postinst for padlab: jpackage's template without its `xdg-desktop-menu install`, which fails the
+# whole install on a system with no desktop menu directory. The menu entry is a file the package
+# owns instead (scripts/build-installers.sh). Adds `padlab` to PATH.
+#
+# jpackage replaces its placeholders everywhere, comments included: never name one in a comment.
+
+set -e
+
+package_type=deb
+LAUNCHER_AS_SERVICE_SCRIPTS
+
+padlab_launcher=/opt/padlab/bin/PadLab
+
+case "$1" in
+    configure)
+LAUNCHER_AS_SERVICE_COMMANDS_INSTALL
+        # Left alone if something that is not a link already has the name.
+        if [ ! -e /usr/bin/padlab ] || [ -L /usr/bin/padlab ]; then
+            ln -sfn "$padlab_launcher" /usr/bin/padlab
+        fi
+    ;;
+
+    abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

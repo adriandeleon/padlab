@@ -1,0 +1,33 @@
+#!/bin/sh
+# prerm for padlab: jpackage's template without its desktop-menu commands (see postinst), removing
+# the `padlab` link postinst made.
+#
+# jpackage replaces its placeholders everywhere, comments included: never name one in a comment.
+
+set -e
+
+package_type=deb
+COMMON_SCRIPTS
+LAUNCHER_AS_SERVICE_SCRIPTS
+
+padlab_launcher=/opt/padlab/bin/PadLab
+
+case "$1" in
+    remove|upgrade|deconfigure)
+LAUNCHER_AS_SERVICE_COMMANDS_UNINSTALL
+        # Not on an upgrade: the new postinst puts the link straight back.
+        if [ "$1" != upgrade ] && [ -L /usr/bin/padlab ] && [ "$(readlink /usr/bin/padlab)" = "$padlab_launcher" ]; then
+            rm -f /usr/bin/padlab
+        fi
+    ;;
+
+    failed-upgrade)
+    ;;
+
+    *)
+        echo "prerm called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

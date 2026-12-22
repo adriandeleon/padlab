@@ -33,6 +33,12 @@ All notable changes to PadLab are listed here. The format follows
 - Test report (File menu; Ctrl+S to save, Ctrl+Shift+C to copy): a Markdown summary of
   everything measured for the selected controller, with problems listed first and
   skipped tests marked as not tested.
+- Installers: `.deb` and `.rpm` for Linux, `.dmg` for macOS and `.msi` for Windows. The
+  Linux packages are signed with an OpenPGP key, and the `.dmg` is signed and notarized,
+  so macOS opens it without a warning. The `.msi` is not signed. The `.dmg` replaces the
+  macOS `.tar.gz`.
+- The Windows app has its icon and includes the Visual C++ runtime, so it also starts on
+  a PC that doesn't have that installed.
 - Unit tests for the circularity, polling-rate, orientation, button-test and graph
   calculations, and for the test report.
 
