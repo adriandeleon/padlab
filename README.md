@@ -16,6 +16,10 @@ What it does today:
 - Lists connected controllers (USB or Bluetooth) and shows type, VID:PID and battery
 - Live view of every button, both sticks, the triggers and back paddles
 - Dead-zone slider with the dead zone drawn on each stick
+- Graph view (Ctrl+G): both sticks and the triggers over the last 2–20 seconds, from SDL's
+  timestamped axis events. Each pixel column spans the lowest to highest value in its slice
+  of time, so even a single-report glitch shows. Zoom ×10 shows noise near rest, and Pause
+  freezes it to look closer
 - 3-second stick drift test
 - Stick circularity test: rotate each stick around its edge and see the traced outline,
   the average error against a perfect circle and the shortest and longest reach
@@ -39,7 +43,7 @@ What it does today:
 
 Keyboard shortcuts: Ctrl+1 to Ctrl+5 switch tabs, Ctrl+R rumble, Ctrl+D drift test,
 Ctrl+T circularity test, Ctrl+P polling rate, Ctrl+B restart the button test,
-F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS). Starting a test from the menu or a shortcut opens its tab.
+Ctrl+G graph, F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS). Starting a test from the menu or a shortcut opens its tab.
 
 The polling rate comes from the timestamps SDL gives each input event, and SDL only
 sends events when something changes, so keep the sticks moving while it measures. On
@@ -135,6 +139,8 @@ src/main/java/dev/padlab/
   Launcher.java        main class (keeps JavaFX happy on the class path)
   PadLabApp.java       window, title bar + menus, side panel, per-frame updates
   ControllerView.java  canvas drawing of the controller
+  GraphView.java       scrolling graph of the sticks and triggers
+  AxisHistory.java     recent axis values per controller, as min/max per pixel column
   AboutWindow.java     About dialog: versions, environment, licenses
   AppInfo.java         version and environment details
   GamepadService.java  owns SDL3; polls all controllers at 250 Hz on one thread

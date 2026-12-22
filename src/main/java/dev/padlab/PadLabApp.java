@@ -25,6 +25,8 @@ import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
@@ -38,6 +40,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.util.StringConverter;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -86,6 +89,15 @@ public final class PadLabApp extends Application {
     private String startupError;
 
     private final ControllerView view = new ControllerView();
+    private final GraphView graphView = new GraphView();
+    private final Map<Integer, AxisHistory> histories = new HashMap<>();   // per controller id
+    private final ToggleButton controllerButton = new ToggleButton("Controller");
+    private final ToggleButton graphButton = new ToggleButton("Graph");
+    private final ComboBox<Integer> graphSeconds = new ComboBox<>();
+    private final ToggleButton zoomButton = new ToggleButton("Zoom ×10");
+    private final ToggleButton pauseButton = new ToggleButton("Pause");
+    private AxisHistory pausedHistory;   // a frozen copy while the graph is paused
+    private long pausedAt;
     private final MotionView motionView = new MotionView();
     private final Label motionReadout = mono();
     private final Label motionInfo = new Label();
@@ -149,9 +161,7 @@ public final class PadLabApp extends Application {
 
         BorderPane root = new BorderPane();
         root.setTop(header(stage));
-        StackPane canvasHolder = new StackPane(view.node());
-        canvasHolder.setPadding(new Insets(16));
-        root.setCenter(canvasHolder);
+        root.setCenter(centre());
         root.setRight(sidePanel());
         HBox statusBar = new HBox(status);
         statusBar.setPadding(new Insets(6, 12, 6, 12));
@@ -236,6 +246,9 @@ public final class PadLabApp extends Application {
                 item("Reset trigger peaks", null, this::resetPeaks),
                 item("Reset orientation", null, this::resetOrientation));
 
+        CheckMenuItem graph = new CheckMenuItem("Graph");
+        graph.setAccelerator(new KeyCodeCombination(KeyCode.G, KeyCombination.SHORTCUT_DOWN));
+        graph.selectedProperty().bindBidirectional(graphButton.selectedProperty());
         CheckMenuItem onTop = new CheckMenuItem("Always on top");
         onTop.selectedProperty().addListener((obs, was, now) -> stage.setAlwaysOnTop(now));
         MenuItem fullScreen = item("Full screen", new KeyCodeCombination(KeyCode.F11),
@@ -246,6 +259,8 @@ public final class PadLabApp extends Application {
                 item("Motion", new KeyCodeCombination(KeyCode.DIGIT3, KeyCombination.SHORTCUT_DOWN), () -> show(motionTab)),
                 item("Touchpad", new KeyCodeCombination(KeyCode.DIGIT4, KeyCombination.SHORTCUT_DOWN), () -> show(touchpadTab)),
                 item("Rumble", new KeyCodeCombination(KeyCode.DIGIT5, KeyCombination.SHORTCUT_DOWN), () -> show(rumbleTab)),
+                new SeparatorMenuItem(),
+                graph,
                 new SeparatorMenuItem(),
                 onTop, fullScreen);
 
@@ -264,6 +279,78 @@ public final class PadLabApp extends Application {
         if (accelerator != null) item.setAccelerator(accelerator);
         item.setOnAction(e -> action.run());
         return item;
+    }
+
+    /** The controller drawing or the graph, with a switch between them and the graph's controls. */
+    private Node centre() {
+        ToggleGroup views = new ToggleGroup();
+        controllerButton.setToggleGroup(views);
+        graphButton.setToggleGroup(views);
+        controllerButton.getStyleClass().add(Styles.LEFT_PILL);
+        graphButton.getStyleClass().add(Styles.RIGHT_PILL);
+        controllerButton.setSelected(true);
+        // One of the two is always selected; turning the graph off shows the controller
+        views.selectedToggleProperty().addListener((obs, was, now) -> {
+            if (now == null) controllerButton.setSelected(true);
+        });
+        view.node().visibleProperty().bind(controllerButton.selectedProperty());
+        graphView.node().visibleProperty().bind(graphButton.selectedProperty());
+
+        graphSeconds.getItems().setAll(2, 5, 10, 20);
+        graphSeconds.setValue(5);
+        graphSeconds.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Integer s) {
+                return s == null ? "" : s + " s";
+            }
+
+            @Override
+            public Integer fromString(String text) {
+                return Integer.valueOf(text.replace(" s", "").trim());
+            }
+        });
+        graphSeconds.getStyleClass().add(Styles.SMALL);
+        zoomButton.getStyleClass().add(Styles.SMALL);
+        pauseButton.getStyleClass().add(Styles.SMALL);
+        pauseButton.selectedProperty().addListener((obs, was, now) -> {
+            if (!now) {
+                pausedHistory = null;
+                return;
+            }
+            PadItem sel = picker.getValue();
+            AxisHistory h = sel == null ? null : histories.get(sel.id());
+            if (h == null) {
+                pauseButton.setSelected(false);
+            } else {
+                pausedHistory = h.copy();
+                pausedAt = service.sdlNanos();
+            }
+        });
+        Label window = new Label("Window");
+        window.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        HBox graphControls = new HBox(8, window, graphSeconds, zoomButton, pauseButton);
+        graphControls.setAlignment(Pos.CENTER_RIGHT);
+        graphControls.visibleProperty().bind(graphButton.selectedProperty());
+
+        javafx.scene.layout.Region spacer = new javafx.scene.layout.Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox bar = new HBox(0, controllerButton, graphButton, spacer, graphControls);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setMaxWidth(ControllerView.W);
+
+        StackPane canvases = new StackPane(view.node(), graphView.node());
+        // SDL_joystick.c drops changes within 1/80 of the range of an axis's first value until it
+        // moves further once, to hide jitter on connection; at-rest noise is invisible until then.
+        Label graphNote = new Label("SDL ignores changes under 1.25% on each axis until it first moves further, "
+                + "so move each stick once before looking for noise at rest.");
+        graphNote.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        graphNote.setWrapText(true);
+        graphNote.setMaxWidth(ControllerView.W);
+        graphNote.visibleProperty().bind(graphButton.selectedProperty());
+        VBox centre = new VBox(10, bar, canvases, graphNote);
+        centre.setAlignment(Pos.TOP_CENTER);
+        centre.setPadding(new Insets(12, 16, 16, 16));
+        return centre;
     }
 
     private Node sidePanel() {
@@ -554,6 +641,20 @@ public final class PadLabApp extends Application {
         }
         Set<Integer> connected = pads.stream().map(GamepadState::id).collect(Collectors.toSet());
         buttonTests.keySet().retainAll(connected);
+        // Stick and trigger history for the graph, for every controller
+        long sdlNow = service.sdlNanos();
+        histories.keySet().retainAll(connected);
+        for (GamepadState p : pads) {
+            if (histories.containsKey(p.id())) continue;
+            AxisHistory h = new AxisHistory();
+            for (int a = 0; a < AXIS_COUNT; a++) h.add(a, 0, p.axes()[a]);   // the value so far
+            histories.put(p.id(), h);
+        }
+        for (GamepadService.AxisEvent e : service.takeAxisEvents()) {
+            AxisHistory h = histories.get(e.id());
+            if (h != null) h.add(e.axis(), e.timestamp(), e.value());
+        }
+
         for (GamepadState p : pads) {      // triggers are axes, so they're read from the live state
             ButtonTest t = buttonTests.computeIfAbsent(p.id(), k -> new ButtonTest());
             t.trigger(0, p.axis(LEFT_TRIGGER));
@@ -570,11 +671,13 @@ public final class PadLabApp extends Application {
             circularityResult.setText("Rotate each stick around its edge to trace its outer range.");
             setResultStyle(circularityResult, null);
             logDirty = true;
+            pauseButton.setSelected(false);
         }
 
         if (s == null) {
             info.setText("");
             view.drawMessage("Connect a controller", "USB or Bluetooth — it shows up here as soon as SDL sees it");
+            graphView.drawMessage("Connect a controller", "USB or Bluetooth — it shows up here as soon as SDL sees it");
             leftReadout.setText("");
             rightReadout.setText("");
             triggerReadout.setText("");
@@ -595,8 +698,14 @@ public final class PadLabApp extends Application {
             showCircularity();
         }
         boolean traced = circularityRunning || circleL.coverage() > 0 || circleR.coverage() > 0;
-        view.draw(s, deadzone.getValue(), peakL, peakR,
-                traced ? circleL.reach() : null, traced ? circleR.reach() : null);
+        if (graphButton.isSelected()) {
+            boolean paused = pausedHistory != null;
+            graphView.draw(s, paused ? pausedHistory : histories.get(s.id()), paused ? pausedAt : sdlNow,
+                    graphSeconds.getValue(), zoomButton.isSelected(), deadzone.getValue(), paused);
+        } else {
+            view.draw(s, deadzone.getValue(), peakL, peakR,
+                    traced ? circleL.reach() : null, traced ? circleR.reach() : null);
+        }
 
         double magL = Math.hypot(s.axis(LEFT_X), s.axis(LEFT_Y));
         double magR = Math.hypot(s.axis(RIGHT_X), s.axis(RIGHT_Y));

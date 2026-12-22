@@ -34,6 +34,9 @@ public final class GamepadService implements AutoCloseable {
     private static final long EVENT_TIMESTAMP = 8, EVENT_WHICH = 16, BUTTON_INDEX = 20, BUTTON_DOWN = 21;
     /** Button events kept for the UI before the oldest are dropped, if it stops reading them. */
     private static final int MAX_BUTTON_EVENTS = 4096;
+    private static final long AXIS_INDEX = 20, AXIS_VALUE = 24;
+    /** The same for axis events: about 10 s of a 1000 Hz controller moving one axis. */
+    private static final int MAX_AXIS_EVENTS = 1 << 14;
     private static final int EVENT_GAMEPAD_SENSOR_UPDATE = 0x659;
     private static final long SENSOR_TYPE = 20, SENSOR_DATA = 24, SENSOR_TIMESTAMP = 40;
     /** Longest step the orientation is integrated over, so a stall doesn't spin it. */
@@ -45,6 +48,15 @@ public final class GamepadService implements AutoCloseable {
      * @param timestamp SDL's event time in nanoseconds; only differences between events are meaningful
      */
     public record ButtonEvent(int id, int button, boolean down, long timestamp) {
+    }
+
+    /**
+     * A new value for one stick or trigger axis, as SDL reported it.
+     *
+     * @param value     raw SDL value: sticks -32768..32767, triggers 0..32767
+     * @param timestamp SDL's event time in nanoseconds, on the clock of {@link #sdlNanos()}
+     */
+    public record AxisEvent(int id, int axis, short value, long timestamp) {
     }
 
     /** Which buttons and triggers a controller has; fixed while it is connected. */
@@ -70,6 +82,8 @@ public final class GamepadService implements AutoCloseable {
     private final Map<Integer, Layout> layouts = new LinkedHashMap<>();       // poller thread only
     private final ConcurrentLinkedQueue<ButtonEvent> buttonEvents = new ConcurrentLinkedQueue<>();
     private final AtomicInteger buttonEventCount = new AtomicInteger();
+    private final ConcurrentLinkedQueue<AxisEvent> axisEvents = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger axisEventCount = new AtomicInteger();
     private volatile List<GamepadState> snapshot = List.of();
     private volatile boolean running = true;
 
@@ -148,6 +162,22 @@ public final class GamepadService implements AutoCloseable {
             events.add(e);
         }
         return events;
+    }
+
+    /** Stick and trigger changes since the last call, oldest first, for every controller. */
+    public List<AxisEvent> takeAxisEvents() {
+        List<AxisEvent> events = new ArrayList<>();
+        AxisEvent e;
+        while ((e = axisEvents.poll()) != null) {
+            axisEventCount.decrementAndGet();
+            events.add(e);
+        }
+        return events;
+    }
+
+    /** SDL's clock, which event timestamps use: nanoseconds since SDL started. */
+    public long sdlNanos() {
+        return sdl.ticksNanos();
     }
 
     /**
@@ -239,6 +269,7 @@ public final class GamepadService implements AutoCloseable {
                     int type = event.get(ValueLayout.JAVA_INT, 0);
                     if (type == EVENT_GAMEPAD_SENSOR_UPDATE) sensorEvent(event);
                     else if (type == EVENT_GAMEPAD_BUTTON_DOWN || type == EVENT_GAMEPAD_BUTTON_UP) buttonEvent(event);
+                    else if (type == EVENT_GAMEPAD_AXIS_MOTION) axisEvent(event);
                 }
                 sdl.updateGamepads();
 
@@ -287,6 +318,18 @@ public final class GamepadService implements AutoCloseable {
         buttonEvents.add(new ButtonEvent(id,
                 Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, BUTTON_INDEX)),
                 event.get(ValueLayout.JAVA_BOOLEAN, BUTTON_DOWN),
+                event.get(ValueLayout.JAVA_LONG, EVENT_TIMESTAMP)));
+    }
+
+    private void axisEvent(MemorySegment event) {
+        int id = event.get(ValueLayout.JAVA_INT, EVENT_WHICH);
+        if (!open.containsKey(id)) return;
+        if (axisEventCount.incrementAndGet() > MAX_AXIS_EVENTS) {
+            if (axisEvents.poll() != null) axisEventCount.decrementAndGet();
+        }
+        axisEvents.add(new AxisEvent(id,
+                Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, AXIS_INDEX)),
+                event.get(ValueLayout.JAVA_SHORT, AXIS_VALUE),
                 event.get(ValueLayout.JAVA_LONG, EVENT_TIMESTAMP)));
     }
 

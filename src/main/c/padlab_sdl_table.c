@@ -15,7 +15,7 @@
 
 static const struct { const char *name; void *addr; } TABLE[] = {
     E(SDL_Init), E(SDL_Quit), E(SDL_GetError), E(SDL_SetHint), E(SDL_free),
-    E(SDL_PollEvent), E(SDL_GetVersion),
+    E(SDL_PollEvent), E(SDL_GetVersion), E(SDL_GetTicksNS),
     E(SDL_GetGamepads), E(SDL_OpenGamepad), E(SDL_CloseGamepad),
     E(SDL_GamepadConnected), E(SDL_UpdateGamepads),
     E(SDL_GetGamepadID), E(SDL_GetGamepadName), E(SDL_GetGamepadType),
