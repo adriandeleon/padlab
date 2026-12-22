@@ -69,7 +69,7 @@ public final class PadLabApp extends Application {
     private static final String MONO = "-fx-font-family: monospace;";
     private static final long DRIFT_TEST_NANOS = 3_000_000_000L;
     private static final long RATE_TEST_NANOS = 4_000_000_000L;
-    private static final String DRIFT_HINT = "Let go of both sticks, then start the test.";
+    private static final String DRIFT_HINT = "Flick both sticks, let go of them, then start the test.";
     private static final String RATE_HINT = "Keep both sticks moving in circles while it measures.";
 
     private static final String CHIP = "-fx-padding: 2 8; -fx-background-radius: 4; -fx-border-radius: 4; -fx-border-width: 1;";
@@ -124,6 +124,8 @@ public final class PadLabApp extends Application {
     private final Label rightReadout = mono();
     private final Label triggerReadout = mono();
     private final Label driftResult = new Label(DRIFT_HINT);
+    private final Label deadzoneHint = new Label();
+    private final Button copyDeadzones = new Button("Copy dead zones");
     private final Label rumbleResult = new Label();
     private final Button circularityButton = new Button();
     private final Label circularityResult = new Label("Rotate each stick around its edge to trace its outer range.");
@@ -381,6 +383,11 @@ public final class PadLabApp extends Application {
         Button driftButton = new Button("Test for stick drift (3 s)");
         driftButton.setOnAction(e -> startDriftTest());
         driftResult.setWrapText(true);
+        deadzoneHint.setWrapText(true);
+        copyDeadzones.getStyleClass().add(Styles.SMALL);
+        copyDeadzones.setOnAction(e -> copyDeadzones());
+        for (Node n : List.of(deadzoneHint, copyDeadzones)) n.managedProperty().bind(n.visibleProperty());
+        showSuggestedDeadzones();
 
         circularityButton.setOnAction(e -> toggleCircularityTest());
         circularityResult.setWrapText(true);
@@ -437,7 +444,7 @@ public final class PadLabApp extends Application {
 
         sticksTab = tab("Sticks",
                 dzRow, leftReadout, rightReadout,
-                new Separator(), subheading("Drift"), driftButton, driftResult,
+                new Separator(), subheading("Drift"), driftButton, driftResult, deadzoneHint, copyDeadzones,
                 new Separator(), subheading("Circularity"), circularityButton, circularityResult,
                 new Separator(), subheading("Polling rate"), rateButton, rateResult);
         buttonsTab = tab("Buttons",
@@ -538,6 +545,7 @@ public final class PadLabApp extends Application {
         if (service == null) return;
         show(sticksTab);
         drift = null;
+        showSuggestedDeadzones();
         driftMaxL = driftMaxR = 0;
         driftEnds = System.nanoTime() + DRIFT_TEST_NANOS;
         driftResult.setText("Testing… don't touch the sticks.");
@@ -747,6 +755,7 @@ public final class PadLabApp extends Application {
             // Results belong to the controller they were measured on
             drift = null;
             driftEnds = 0;
+            showSuggestedDeadzones();
             driftResult.setText(DRIFT_HINT);
             setResultStyle(driftResult, null);
             rate = null;
@@ -964,11 +973,11 @@ public final class PadLabApp extends Application {
                 style = Styles.SUCCESS;
             }
             case HIDDEN_BY_DEADZONE -> {
-                verdict = "Slight drift, hidden by your " + Math.round(drift.deadzone() * 100) + "% dead zone.";
+                verdict = "Some drift, hidden by your " + Math.round(drift.deadzone() * 100) + "% dead zone.";
                 style = Styles.WARNING;
             }
             default -> {
-                verdict = "Drift is larger than the dead zone. Raise the dead zone or check the stick.";
+                verdict = "Drift is larger than your " + Math.round(drift.deadzone() * 100) + "% dead zone.";
                 style = Styles.DANGER;
             }
         }
@@ -976,6 +985,33 @@ public final class PadLabApp extends Application {
                 driftMaxL * 100, driftMaxR * 100, verdict));
         driftResult.getStyleClass().removeAll(Styles.SUCCESS, Styles.WARNING, Styles.DANGER);
         driftResult.getStyleClass().add(style);
+        showSuggestedDeadzones();
+    }
+
+    /** What the drift test suggests, or nothing if it hasn't been run. */
+    private void showSuggestedDeadzones() {
+        deadzoneHint.setVisible(drift != null);
+        copyDeadzones.setVisible(drift != null && drift.tooFarOff().size() < 2);
+        if (drift == null) return;
+        List<String> text = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        drift.suggestedLeft().ifPresent(p -> values.add("left " + p + "%"));
+        drift.suggestedRight().ifPresent(p -> values.add("right " + p + "%"));
+        if (!values.isEmpty()) text.add("Suggested dead zone: " + String.join(", ", values) + ".");
+        if (!drift.tooFarOff().isEmpty()) {
+            text.add(drift.tooFarOffText() + " Reconnect the controller without touching the sticks and test again; "
+                    + "if nothing changes, the stick is probably worn or faulty.");
+        }
+        deadzoneHint.setText(String.join("\n", text));
+    }
+
+    private void copyDeadzones() {
+        PadItem sel = picker.getValue();
+        if (drift == null || sel == null) return;
+        ClipboardContent c = new ClipboardContent();
+        c.putString(drift.suggestionText(sel.name()));
+        Clipboard.getSystemClipboard().setContent(c);
+        showStatus("Dead zones copied", Styles.SUCCESS);
     }
 
     private void syncPicker(List<GamepadState> pads) {

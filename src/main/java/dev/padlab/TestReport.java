@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.OptionalInt;
 
 import static dev.padlab.ButtonTest.LT;
 import static dev.padlab.ButtonTest.RT;
@@ -70,12 +71,12 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         if (drift == null) {
             t.append(NOT_TESTED);
         } else {
-            t.append("| Stick | Furthest from centre at rest |\n|---|---|\n");
-            row(t, "Left", percent(drift.left()));
-            row(t, "Right", percent(drift.right()));
+            t.append("| Stick | Furthest from centre at rest | Suggested dead zone |\n|---|---|---|\n");
+            row(t, "Left", percent(drift.left()), suggested(drift.suggestedLeft()));
+            row(t, "Right", percent(drift.right()), suggested(drift.suggestedRight()));
             t.append("\n").append(switch (drift.verdict()) {
                 case NONE -> "No drift.";
-                case HIDDEN_BY_DEADZONE -> "Slight drift, hidden by a " + whole(drift.deadzone()) + " dead zone.";
+                case HIDDEN_BY_DEADZONE -> "Some drift, hidden by the " + whole(drift.deadzone()) + " dead zone.";
                 case BEYOND_DEADZONE -> "Drift beyond the " + whole(drift.deadzone()) + " dead zone.";
             }).append('\n');
         }
@@ -116,9 +117,13 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
                         + ButtonTest.CHATTER_NANOS / 1_000_000 + " ms of a release, usually a worn switch.");
             }
         }
-        if (drift != null && drift.verdict() == DriftResult.Verdict.BEYOND_DEADZONE) {
-            f.add("**Stick drift**: left " + percent(drift.left()) + ", right " + percent(drift.right())
-                    + " at rest, beyond the " + whole(drift.deadzone()) + " dead zone.");
+        if (drift != null) {
+            boolean beyond = drift.verdict() == DriftResult.Verdict.BEYOND_DEADZONE;
+            if (beyond || !drift.tooFarOff().isEmpty()) {
+                f.add(("**Stick drift**: left " + percent(drift.left()) + ", right " + percent(drift.right())
+                        + " at rest, " + (beyond ? "beyond the " : "hidden by the ") + whole(drift.deadzone())
+                        + " dead zone. " + drift.tooFarOffText()).trim());
+            }
         }
         shortReach(f, "Left", circleL);
         shortReach(f, "Right", circleR);
@@ -222,6 +227,10 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         } else {
             row(t, stick, percent(c.averageError()), percent(c.minReach()), percent(c.maxReach()), whole(c.coverage()));
         }
+    }
+
+    private static String suggested(OptionalInt percent) {
+        return percent.isEmpty() ? "none, too far off centre" : percent.getAsInt() + "%";
     }
 
     private static String press(double peak) {
