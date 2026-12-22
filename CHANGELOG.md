@@ -25,7 +25,13 @@ All notable changes to PadLab are listed here. The format follows
   with its time and how long it was held. Presses less than 20 ms after the same
   button's release are flagged as chatter, the sign of a worn switch. Each connected
   controller keeps its own results; "Restart button test" (Ctrl+B) clears them.
-- Unit tests for the circularity, polling-rate, orientation and button-test calculations.
+- Graph view (Ctrl+G, or the Controller | Graph switch above the drawing): both sticks
+  and the triggers over the last 2, 5, 10 or 20 seconds, with the dead zone shaded.
+  It is drawn from SDL's timestamped axis events, and each pixel column covers the
+  lowest to highest value in its slice of time, so a glitch lasting a single report
+  still shows. Zoom ×10 shows noise near rest; Pause freezes the graph.
+- Unit tests for the circularity, polling-rate, orientation, button-test and graph
+  calculations.
 
 ### Changed
 

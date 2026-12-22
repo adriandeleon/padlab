@@ -17,6 +17,7 @@ import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
+import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 
 /**
@@ -42,7 +43,7 @@ public final class Sdl3 {
     private static final Linker LINKER = Linker.nativeLinker();
 
     private final String loadedFrom;
-    private final MethodHandle init, quit, getError, setHint, free, pollEvent, getVersion;
+    private final MethodHandle init, quit, getError, setHint, free, pollEvent, getVersion, getTicksNS;
     private final MethodHandle getGamepads, openGamepad, closeGamepad, gamepadConnected, updateGamepads;
     private final MethodHandle getGamepadId, getGamepadName, getGamepadType, getGamepadStringForType;
     private final MethodHandle getGamepadVendor, getGamepadProduct, getGamepadPowerInfo;
@@ -59,6 +60,7 @@ public final class Sdl3 {
         free = fn(lib, "SDL_free", FunctionDescriptor.ofVoid(ADDRESS));
         pollEvent = fn(lib, "SDL_PollEvent", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS));
         getVersion = fn(lib, "SDL_GetVersion", FunctionDescriptor.of(JAVA_INT));
+        getTicksNS = fn(lib, "SDL_GetTicksNS", FunctionDescriptor.of(JAVA_LONG));
 
         getGamepads = fn(lib, "SDL_GetGamepads", FunctionDescriptor.of(ADDRESS, ADDRESS));
         openGamepad = fn(lib, "SDL_OpenGamepad", FunctionDescriptor.of(ADDRESS, JAVA_INT));
@@ -161,6 +163,15 @@ public final class Sdl3 {
         try {
             int v = (int) getVersion.invokeExact();
             return (v / 1_000_000) + "." + (v / 1_000 % 1_000) + "." + (v % 1_000);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Nanoseconds since SDL started, the clock event timestamps use. Safe from any thread. */
+    public long ticksNanos() {
+        try {
+            return (long) getTicksNS.invokeExact();
         } catch (Throwable t) {
             throw rethrow(t);
         }
