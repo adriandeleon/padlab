@@ -22,6 +22,13 @@ All notable changes to PadLab are listed here. The format follows
   and listed with its position and pressure.
 - Unit tests for the circularity, polling-rate and orientation calculations.
 
+### Changed
+
+- The side panel is split into tabs (Sticks, Triggers, Motion, Touchpad, Rumble)
+  instead of one long scrolling list. Ctrl+1 to Ctrl+5 switch tabs (also in the View
+  menu), starting a test opens its tab, and Motion and Touchpad are greyed out for
+  controllers without them.
+
 ## [0.1.0] - 2026-12-21
 
 The first release.

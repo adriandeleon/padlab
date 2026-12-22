@@ -29,10 +29,13 @@ What it does today:
 - Touchpad (PlayStation): each finger drawn on the controller, with position and pressure
 - Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
   Controller, View and Help menus; on macOS the menus go to the system menu bar
+- Side panel in tabs: Sticks, Triggers, Motion, Touchpad and Rumble. Motion and
+  Touchpad are greyed out for controllers that don't have them
 - About window with versions, environment ("Copy details" for bug reports) and licenses
 
-Keyboard shortcuts: Ctrl+R rumble, Ctrl+D drift test, Ctrl+T circularity test,
-Ctrl+P polling rate, F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS).
+Keyboard shortcuts: Ctrl+1 to Ctrl+5 switch tabs, Ctrl+R rumble, Ctrl+D drift test,
+Ctrl+T circularity test, Ctrl+P polling rate, F11 full screen, F1 About, Ctrl+Q quit
+(Cmd on macOS). Starting a test from the menu or a shortcut opens its tab.
 
 The polling rate comes from the timestamps SDL gives each input event, and SDL only
 sends events when something changes, so keep the sticks moving while it measures. On
