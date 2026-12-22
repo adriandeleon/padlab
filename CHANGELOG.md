@@ -14,7 +14,13 @@ All notable changes to PadLab are listed here. The format follows
   full travel in some directions.
 - Polling-rate measurement (Ctrl+P): how often the controller sends input reports,
   measured over 4 seconds from SDL's event timestamps, with the range and jitter.
-- Unit tests for the circularity and polling-rate calculations.
+- Motion section for controllers with a gyroscope or accelerometer: rotation rates,
+  acceleration, the sensors' report rates, and a 3D view of the controller's
+  orientation. Tilt is corrected by gravity; yaw drifts slowly, and "Reset orientation"
+  (also in the Controller menu) zeroes it.
+- Touchpad section: each finger on a PlayStation touchpad is drawn on the controller
+  and listed with its position and pressure.
+- Unit tests for the circularity, polling-rate and orientation calculations.
 
 ## [0.1.0] - 2026-12-21
 

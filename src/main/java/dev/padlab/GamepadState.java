@@ -9,7 +9,26 @@ package dev.padlab;
  * @param battery battery percent, or -1 if unknown
  */
 public record GamepadState(int id, String name, String type, int vendor, int product,
-                           short[] axes, boolean[] buttons, int power, int battery) {
+                           short[] axes, boolean[] buttons, int power, int battery,
+                           Motion motion, int touchpads, Finger[] fingers) {
+
+    /**
+     * Motion sensor readings, present only if the controller has an accelerometer or gyroscope.
+     *
+     * @param accel       latest acceleration in m/s² (x right, y up, z towards the player), gravity included
+     * @param gyro        latest rotation rates in rad/s (pitch, yaw, roll), counter-clockwise positive
+     * @param accelRate   accelerometer reports per second, 0 if unknown
+     * @param gyroRate    gyroscope reports per second, 0 if unknown
+     * @param quaternion  estimated orientation {w, x, y, z}, body to world
+     */
+    public record Motion(boolean hasAccel, boolean hasGyro, float accelRate, float gyroRate,
+                         double[] accel, double[] gyro, double[] quaternion,
+                         double pitch, double roll, double yaw) {
+    }
+
+    /** One touchpad finger: position 0..1 from the top-left corner, pressure 0..1. */
+    public record Finger(boolean down, float x, float y, float pressure) {
+    }
 
     // SDL_GamepadAxis
     public static final int LEFT_X = 0, LEFT_Y = 1, RIGHT_X = 2, RIGHT_Y = 3, LEFT_TRIGGER = 4, RIGHT_TRIGGER = 5;

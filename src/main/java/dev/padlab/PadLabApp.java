@@ -58,6 +58,11 @@ public final class PadLabApp extends Application {
     private String startupError;
 
     private final ControllerView view = new ControllerView();
+    private final MotionView motionView = new MotionView();
+    private final Label motionReadout = mono();
+    private final Label motionInfo = new Label();
+    private final Button resetOrientation = new Button("Reset orientation");
+    private final Label touchReadout = mono();
     private final ComboBox<PadItem> picker = new ComboBox<>();
     private final Label info = new Label();
     private final Label status = new Label();
@@ -186,7 +191,8 @@ public final class PadLabApp extends Application {
                         this::toggleCircularityTest),
                 item("Measure polling rate", new KeyCodeCombination(KeyCode.P, KeyCombination.SHORTCUT_DOWN),
                         this::measurePollingRate),
-                item("Reset trigger peaks", null, this::resetPeaks));
+                item("Reset trigger peaks", null, this::resetPeaks),
+                item("Reset orientation", null, this::resetOrientation));
 
         CheckMenuItem onTop = new CheckMenuItem("Always on top");
         onTop.selectedProperty().addListener((obs, was, now) -> stage.setAlwaysOnTop(now));
@@ -227,6 +233,11 @@ public final class PadLabApp extends Application {
         circularityResult.setWrapText(true);
         updateCircularityButton();
 
+        // Motion
+        motionInfo.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        motionInfo.setWrapText(true);
+        resetOrientation.setOnAction(e -> resetOrientation());
+
         // Polling rate
         rateButton.setOnAction(e -> measurePollingRate());
         rateResult.setWrapText(true);
@@ -251,6 +262,10 @@ public final class PadLabApp extends Application {
                 heading("Polling rate"), rateButton, rateResult,
                 new Separator(),
                 heading("Triggers"), triggerReadout, resetPeaks,
+                new Separator(),
+                heading("Motion"), motionView.node(), motionReadout, motionInfo, resetOrientation,
+                new Separator(),
+                heading("Touchpad"), touchReadout,
                 new Separator(),
                 heading("Rumble"), labelled("Low-frequency motor", lowMotor), labelled("High-frequency motor", highMotor),
                 new HBox(8, rumble, triggers), rumbleResult);
@@ -369,6 +384,11 @@ public final class PadLabApp extends Application {
         if (style != null) label.getStyleClass().add(style);
     }
 
+    private void resetOrientation() {
+        PadItem sel = picker.getValue();
+        if (service != null && sel != null) service.resetOrientation(sel.id());
+    }
+
     private void resetPeaks() {
         peakL = peakR = 0;
     }
@@ -428,6 +448,8 @@ public final class PadLabApp extends Application {
             leftReadout.setText("");
             rightReadout.setText("");
             triggerReadout.setText("");
+            showMotion(null);
+            touchReadout.setText("");
             return;
         }
 
@@ -451,6 +473,9 @@ public final class PadLabApp extends Application {
         triggerReadout.setText(String.format("L %5.1f%%  peak %5.1f%%%nR %5.1f%%  peak %5.1f%%",
                 s.axis(LEFT_TRIGGER) * 100, peakL * 100, s.axis(RIGHT_TRIGGER) * 100, peakR * 100));
 
+        showMotion(s.motion());
+        showTouchpad(s);
+
         if (driftEnds != 0) {
             driftMaxL = Math.max(driftMaxL, magL);
             driftMaxR = Math.max(driftMaxR, magR);
@@ -459,6 +484,67 @@ public final class PadLabApp extends Application {
                 finishDriftTest();
             }
         }
+    }
+
+    private void showMotion(GamepadState.Motion m) {
+        resetOrientation.setDisable(m == null);
+        if (m == null) {
+            motionView.drawMessage("No motion sensors on this controller");
+            motionReadout.setText("");
+            motionInfo.setText("");
+            return;
+        }
+        motionView.draw(m.quaternion());
+        StringBuilder t = new StringBuilder("            pitch    yaw   roll\n");
+        if (m.hasGyro()) {
+            t.append(String.format("Rate °/s   %+6.1f %+6.1f %+6.1f%n",
+                    round(Math.toDegrees(m.gyro()[0]), 1), round(Math.toDegrees(m.gyro()[1]), 1),
+                    round(Math.toDegrees(m.gyro()[2]), 1)));
+        }
+        t.append(String.format("Angle °    %+6.0f %+6.0f %+6.0f%n", round(m.pitch(), 0), round(m.yaw(), 0), round(m.roll(), 0)));
+        if (m.hasAccel()) {
+            t.append(String.format("                x      y      z%nAccel m/s² %+6.2f %+6.2f %+6.2f",
+                    round(m.accel()[0], 2), round(m.accel()[1], 2), round(m.accel()[2], 2)));
+        }
+        motionReadout.setText(t.toString().stripTrailing());
+        motionInfo.setText(sensorSummary(m));
+    }
+
+    /** Rounds to the given decimals, without the "-0" that tiny negative values would print. */
+    private static double round(double v, int decimals) {
+        double scale = Math.pow(10, decimals);
+        return Math.round(v * scale) / scale + 0.0;
+    }
+
+    private static String sensorSummary(GamepadState.Motion m) {
+        String gyro = m.hasGyro() ? "Gyroscope" + rate(m.gyroRate()) : null;
+        String accel = m.hasAccel() ? "accelerometer" + rate(m.accelRate()) : null;
+        String sensors = gyro != null && accel != null ? gyro + ", " + accel
+                : gyro != null ? gyro + ", no accelerometer"
+                : "Accelerometer" + rate(m.accelRate()) + ", no gyroscope";
+        String drift = m.hasGyro() && m.hasAccel()
+                ? " Tilt is corrected by gravity; yaw drifts slowly, so reset it now and then."
+                : m.hasGyro() ? " Without an accelerometer, all three angles drift." : "";
+        return sensors + "." + drift;
+    }
+
+    private static String rate(float hz) {
+        return hz > 0 ? String.format(" (%.0f Hz)", hz) : "";
+    }
+
+    private void showTouchpad(GamepadState s) {
+        if (s.touchpads() == 0) {
+            touchReadout.setText("No touchpad on this controller.");
+            return;
+        }
+        StringBuilder t = new StringBuilder();
+        for (int i = 0; i < s.fingers().length; i++) {
+            GamepadState.Finger f = s.fingers()[i];
+            if (!f.down()) continue;
+            if (!t.isEmpty()) t.append('\n');
+            t.append(String.format("Finger %d  x %.2f  y %.2f  %3.0f%%", i + 1, f.x(), f.y(), f.pressure() * 100));
+        }
+        touchReadout.setText(t.isEmpty() ? "Touch the touchpad: each finger shows on the controller." : t.toString());
     }
 
     private void finishDriftTest() {

@@ -22,6 +22,8 @@ static const struct { const char *name; void *addr; } TABLE[] = {
     E(SDL_GetGamepadStringForType), E(SDL_GetGamepadVendor), E(SDL_GetGamepadProduct),
     E(SDL_GetGamepadPowerInfo), E(SDL_GetGamepadAxis), E(SDL_GetGamepadButton),
     E(SDL_RumbleGamepad), E(SDL_RumbleGamepadTriggers),
+    E(SDL_GamepadHasSensor), E(SDL_SetGamepadSensorEnabled), E(SDL_GetGamepadSensorDataRate),
+    E(SDL_GetNumGamepadTouchpads), E(SDL_GetNumGamepadTouchpadFingers), E(SDL_GetGamepadTouchpadFinger),
 };
 
 void *padlab_sdl_symbol(const char *name) {

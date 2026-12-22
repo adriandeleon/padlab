@@ -15,6 +15,7 @@ import java.util.Locale;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
+import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 
@@ -32,6 +33,9 @@ public final class Sdl3 {
 
     public static final int INIT_GAMEPAD = 0x0000_2000;
 
+    /** SDL_SensorType values PadLab reads. */
+    public static final int SENSOR_ACCEL = 1, SENSOR_GYRO = 2;
+
     /** SDL_Event is a 128-byte union; the first field is the Uint32 event type. */
     public static final long EVENT_SIZE = 128;
 
@@ -43,6 +47,8 @@ public final class Sdl3 {
     private final MethodHandle getGamepadId, getGamepadName, getGamepadType, getGamepadStringForType;
     private final MethodHandle getGamepadVendor, getGamepadProduct, getGamepadPowerInfo;
     private final MethodHandle getGamepadAxis, getGamepadButton, rumbleGamepad, rumbleGamepadTriggers;
+    private final MethodHandle gamepadHasSensor, setGamepadSensorEnabled, getGamepadSensorDataRate;
+    private final MethodHandle getNumGamepadTouchpads, getNumGamepadTouchpadFingers, getGamepadTouchpadFinger;
 
     private Sdl3(SymbolLookup lib, String loadedFrom) {
         this.loadedFrom = loadedFrom;
@@ -74,6 +80,17 @@ public final class Sdl3 {
                 FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_SHORT, JAVA_SHORT, JAVA_INT));
         rumbleGamepadTriggers = fn(lib, "SDL_RumbleGamepadTriggers",
                 FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_SHORT, JAVA_SHORT, JAVA_INT));
+
+        gamepadHasSensor = fn(lib, "SDL_GamepadHasSensor", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT));
+        setGamepadSensorEnabled = fn(lib, "SDL_SetGamepadSensorEnabled",
+                FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT, JAVA_BOOLEAN));
+        getGamepadSensorDataRate = fn(lib, "SDL_GetGamepadSensorDataRate",
+                FunctionDescriptor.of(JAVA_FLOAT, ADDRESS, JAVA_INT));
+        getNumGamepadTouchpads = fn(lib, "SDL_GetNumGamepadTouchpads", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        getNumGamepadTouchpadFingers = fn(lib, "SDL_GetNumGamepadTouchpadFingers",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+        getGamepadTouchpadFinger = fn(lib, "SDL_GetGamepadTouchpadFinger",
+                FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     }
 
     // ------------------------------------------------------------------ loading
@@ -327,6 +344,66 @@ public final class Sdl3 {
     public boolean rumbleGamepadTriggers(MemorySegment pad, int left, int right, int durationMs) {
         try {
             return (boolean) rumbleGamepadTriggers.invokeExact(pad, (short) left, (short) right, durationMs);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public boolean gamepadHasSensor(MemorySegment pad, int sensorType) {
+        try {
+            return (boolean) gamepadHasSensor.invokeExact(pad, sensorType);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Sensors are off until enabled; SDL then sends SDL_EVENT_GAMEPAD_SENSOR_UPDATE events. */
+    public boolean setGamepadSensorEnabled(MemorySegment pad, int sensorType, boolean enabled) {
+        try {
+            return (boolean) setGamepadSensorEnabled.invokeExact(pad, sensorType, enabled);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Reports per second the sensor sends, or 0 if unknown. */
+    public float getGamepadSensorDataRate(MemorySegment pad, int sensorType) {
+        try {
+            return (float) getGamepadSensorDataRate.invokeExact(pad, sensorType);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public int getNumGamepadTouchpads(MemorySegment pad) {
+        try {
+            return (int) getNumGamepadTouchpads.invokeExact(pad);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public int getNumGamepadTouchpadFingers(MemorySegment pad, int touchpad) {
+        try {
+            return (int) getNumGamepadTouchpadFingers.invokeExact(pad, touchpad);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /**
+     * Returns {down, x, y, pressure} with down as 1 or 0, x and y in 0..1 from the
+     * top-left corner, and pressure in 0..1; or null if the finger can't be read.
+     */
+    public float[] getGamepadTouchpadFinger(MemorySegment pad, int touchpad, int finger) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment down = arena.allocate(JAVA_BOOLEAN);
+            MemorySegment xyp = arena.allocate(JAVA_FLOAT, 3);
+            boolean ok = (boolean) getGamepadTouchpadFinger.invokeExact(pad, touchpad, finger, down,
+                    xyp, xyp.asSlice(4), xyp.asSlice(8));
+            if (!ok) return null;
+            return new float[]{down.get(JAVA_BOOLEAN, 0) ? 1 : 0,
+                    xyp.get(JAVA_FLOAT, 0), xyp.get(JAVA_FLOAT, 4), xyp.get(JAVA_FLOAT, 8)};
         } catch (Throwable t) {
             throw rethrow(t);
         }
