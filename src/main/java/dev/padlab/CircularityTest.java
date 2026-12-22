@@ -15,6 +15,9 @@ public final class CircularityTest {
     /** Number of direction slices (5 degrees each). */
     public static final int DIRECTIONS = 72;
 
+    /** Below this reach in some direction, the stick falls short of full travel there. */
+    public static final double SHORT_REACH = 0.97;
+
     /** Samples nearer the centre than this are not the stick's outer edge. */
     static final double MIN_RADIUS = 0.5;
 

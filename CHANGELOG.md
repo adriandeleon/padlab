@@ -30,8 +30,11 @@ All notable changes to PadLab are listed here. The format follows
   It is drawn from SDL's timestamped axis events, and each pixel column covers the
   lowest to highest value in its slice of time, so a glitch lasting a single report
   still shows. Zoom ×10 shows noise near rest; Pause freezes the graph.
+- Test report (File menu; Ctrl+S to save, Ctrl+Shift+C to copy): a Markdown summary of
+  everything measured for the selected controller, with problems listed first and
+  skipped tests marked as not tested.
 - Unit tests for the circularity, polling-rate, orientation, button-test and graph
-  calculations.
+  calculations, and for the test report.
 
 ### Changed
 
@@ -39,6 +42,11 @@ All notable changes to PadLab are listed here. The format follows
   instead of one long scrolling list. Ctrl+1 to Ctrl+5 switch tabs (also in the View
   menu), starting a test opens its tab, and Motion and Touchpad are greyed out for
   controllers without them. The trigger readouts and peaks are on the Buttons tab.
+
+### Fixed
+
+- Drift and polling-rate results are cleared when you switch controllers, instead of
+  staying on screen as if they belonged to the new one.
 
 ## [0.1.0] - 2026-12-21
 

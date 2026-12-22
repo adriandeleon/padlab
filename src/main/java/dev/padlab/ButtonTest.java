@@ -4,6 +4,8 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
 
+import static dev.padlab.GamepadState.*;
+
 /**
  * Button checklist and press log for one controller.
  *
@@ -19,6 +21,13 @@ public final class ButtonTest {
     public static final double TRIGGER_TESTED = 0.5;
     /** Log entries kept; older ones are dropped. */
     public static final int MAX_ENTRIES = 500;
+
+    /** The left and right trigger in {@link #ORDER}; every other entry is an SDL_GamepadButton. */
+    public static final int LT = -1, RT = -2;
+    /** Order in which buttons and triggers are listed. */
+    static final int[] ORDER = {SOUTH, EAST, WEST, NORTH, DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT,
+            LEFT_SHOULDER, RIGHT_SHOULDER, LT, RT, LEFT_STICK, RIGHT_STICK, BACK, GUIDE, START, MISC1, TOUCHPAD,
+            LEFT_PADDLE1, LEFT_PADDLE2, RIGHT_PADDLE1, RIGHT_PADDLE2, 21, 22, 23, 24, 25};
 
     private static final long NONE = Long.MIN_VALUE;
 
