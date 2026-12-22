@@ -6,6 +6,16 @@ All notable changes to PadLab are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Stick circularity test (Ctrl+T): rotate each stick around its edge to trace its
+  outer range. Shows the outline on the stick, the average error against a perfect
+  circle, the shortest and longest reach, and a warning when a stick falls short of
+  full travel in some directions.
+- Polling-rate measurement (Ctrl+P): how often the controller sends input reports,
+  measured over 4 seconds from SDL's event timestamps, with the range and jitter.
+- Unit tests for the circularity and polling-rate calculations.
+
 ## [0.1.0] - 2026-12-21
 
 The first release.

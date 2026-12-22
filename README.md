@@ -17,14 +17,24 @@ What it does today:
 - Live view of every button, both sticks, the triggers and back paddles
 - Dead-zone slider with the dead zone drawn on each stick
 - 3-second stick drift test
+- Stick circularity test: rotate each stick around its edge and see the traced outline,
+  the average error against a perfect circle and the shortest and longest reach
+- Polling-rate measurement: how often the controller sends input reports (for example
+  125, 250 or 1000 Hz), with the range and jitter
 - Trigger range with peak markers (does a full press reach 100%?)
 - Rumble test for the main motors and the Xbox trigger motors
 - Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
   Controller, View and Help menus; on macOS the menus go to the system menu bar
 - About window with versions, environment ("Copy details" for bug reports) and licenses
 
-Keyboard shortcuts: Ctrl+R rumble, Ctrl+D drift test, F11 full screen, F1 About,
-Ctrl+Q quit (Cmd on macOS).
+Keyboard shortcuts: Ctrl+R rumble, Ctrl+D drift test, Ctrl+T circularity test,
+Ctrl+P polling rate, F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS).
+
+The polling rate comes from the timestamps SDL gives each input event, and SDL only
+sends events when something changes, so keep the sticks moving while it measures. On
+Linux, controllers that use the kernel driver (evdev) get kernel timestamps. Other
+drivers are timestamped when SDL reads them, so PadLab polls every 0.25 ms during the
+measurement to keep those timestamps close to when each report arrived.
 
 ## Requirements
 
@@ -118,11 +128,14 @@ src/main/java/dev/padlab/
   AppInfo.java         version and environment details
   GamepadService.java  owns SDL3; polls all controllers at 250 Hz on one thread
   GamepadState.java    immutable snapshot the UI reads
+  CircularityTest.java furthest stick reach per direction, error against a circle
+  PollingRate.java     report rate and jitter from event timestamps
   sdl/Sdl3.java        hand-written FFM bindings for the SDL3 functions used
   sdl/BuiltInSdl.java  address lookup for SDL3 linked into native builds
   sdl/SdlLinkage.java  build-time switch for the linked-in path
 src/main/c/padlab_sdl_table.c   SDL function address table (native builds)
 src/main/resources/icons/       app icon, 16–512 px (rendered from branding/padlab.svg)
+src/test/java/dev/padlab/       unit tests (mvn test)
 scripts/build-sdl3.sh           static SDL3 + table build
 scripts/render-icons.sh         re-renders the icon PNGs after editing the SVG
 ```
