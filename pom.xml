@@ -6,7 +6,7 @@
 
     <groupId>dev.padlab</groupId>
     <artifactId>padlab</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <name>PadLab</name>
     <description>Cross-platform game controller tester (JavaFX + AtlantaFX + SDL3 via FFM)</description>
     <url>https://github.com/adriandeleon/padlab</url>
