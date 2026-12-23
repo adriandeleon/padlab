@@ -6,6 +6,8 @@ All notable changes to PadLab are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - Stick circularity test (Ctrl+T): rotate each stick around its edge to trace its
@@ -81,5 +83,6 @@ The first release.
 - GitHub Actions builds for every push and pull request, with releases published
   from version tags.
 
-[Unreleased]: https://github.com/adriandeleon/padlab/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/adriandeleon/padlab/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/adriandeleon/padlab/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/adriandeleon/padlab/releases/tag/v0.1.0
