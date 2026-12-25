@@ -25,6 +25,10 @@ static const struct { const char *name; void *addr; } TABLE[] = {
     E(SDL_RumbleGamepad), E(SDL_RumbleGamepadTriggers),
     E(SDL_GamepadHasSensor), E(SDL_SetGamepadSensorEnabled), E(SDL_GetGamepadSensorDataRate),
     E(SDL_GetNumGamepadTouchpads), E(SDL_GetNumGamepadTouchpadFingers), E(SDL_GetGamepadTouchpadFinger),
+    E(SDL_GetJoysticks), E(SDL_OpenJoystick), E(SDL_CloseJoystick), E(SDL_JoystickConnected),
+    E(SDL_GetJoystickName), E(SDL_GetJoystickType), E(SDL_GetJoystickVendor), E(SDL_GetJoystickProduct),
+    E(SDL_GetNumJoystickAxes), E(SDL_GetNumJoystickButtons), E(SDL_GetNumJoystickHats),
+    E(SDL_GetJoystickAxis), E(SDL_GetJoystickButton), E(SDL_GetJoystickHat),
 };
 
 void *padlab_sdl_symbol(const char *name) {

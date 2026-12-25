@@ -6,6 +6,14 @@ All notable changes to PadLab are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Raw inputs view (Ctrl+I, or the Raw switch above the drawing): every axis, hat and
+  button by number, as the device sends them, with the range each axis has covered and
+  the buttons that have worked.
+- Devices SDL has no gamepad mapping for, such as wheels, flight sticks and some arcade
+  boards, are now listed too, and open in the raw inputs view.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
