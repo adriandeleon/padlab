@@ -6,6 +6,8 @@ import javafx.animation.AnimationTimer;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -26,6 +28,7 @@ import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.Clipboard;
@@ -69,6 +72,8 @@ public final class PadLabApp extends Application {
     private static final String MONO = "-fx-font-family: monospace;";
     private static final long DRIFT_TEST_NANOS = 3_000_000_000L;
     private static final long RATE_TEST_NANOS = 4_000_000_000L;
+    private static final String CONNECT = "Connect a controller";
+    private static final String CONNECT_DETAIL = "USB or Bluetooth — it shows up here as soon as SDL sees it";
     private static final String DRIFT_HINT = "Flick both sticks, let go of them, then start the test.";
     private static final String RATE_HINT = "Keep both sticks moving in circles while it measures.";
 
@@ -84,7 +89,8 @@ public final class PadLabApp extends Application {
     private record LogRow(String text, boolean chatter) {
     }
 
-    private record PadItem(int id, String name) {
+    /** @param gamepad false for a device SDL has no gamepad mapping for: only its raw inputs can be shown */
+    private record PadItem(int id, String name, boolean gamepad) {
         @Override
         public String toString() {
             return name + "  (#" + id + ")";
@@ -99,6 +105,12 @@ public final class PadLabApp extends Application {
     private final Map<Integer, AxisHistory> histories = new HashMap<>();   // per controller id
     private final ToggleButton controllerButton = new ToggleButton("Controller");
     private final ToggleButton graphButton = new ToggleButton("Graph");
+    private final RawView rawView = new RawView();
+    private final ToggleButton rawButton = new ToggleButton("Raw");
+    private final BooleanProperty rawOnly = new SimpleBooleanProperty();   // the selected device isn't a gamepad
+    private Toggle viewBeforeRaw;      // what to go back to when a gamepad is selected again
+    private final Label rawFacts = new Label();
+    private boolean syncingPicker, pickedByUser;
     private final ComboBox<Integer> graphSeconds = new ComboBox<>();
     private final ToggleButton zoomButton = new ToggleButton("Zoom ×10");
     private final ToggleButton pauseButton = new ToggleButton("Pause");
@@ -226,6 +238,9 @@ public final class PadLabApp extends Application {
 
         picker.setPromptText("No controller connected");
         picker.setPrefWidth(320);
+        picker.valueProperty().addListener((obs, was, now) -> {
+            if (!syncingPicker) pickedByUser = true;
+        });
         info.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
         HBox.setMargin(info, new Insets(0, 12, 0, 0));
         HeaderBar.setDragType(info, HeaderDragType.DRAGGABLE);
@@ -246,8 +261,8 @@ public final class PadLabApp extends Application {
                 () -> saveReport(stage));
         MenuItem copy = item("Copy test report", new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN,
                 KeyCombination.SHIFT_DOWN), this::copyReport);
-        save.disableProperty().bind(picker.valueProperty().isNull());
-        copy.disableProperty().bind(picker.valueProperty().isNull());
+        save.disableProperty().bind(picker.valueProperty().isNull().or(rawOnly));
+        copy.disableProperty().bind(picker.valueProperty().isNull().or(rawOnly));
         Menu file = new Menu("File", null, save, copy, new SeparatorMenuItem(), quit);
 
         Menu controller = new Menu("Controller", null,
@@ -263,11 +278,22 @@ public final class PadLabApp extends Application {
                 item("Restart button test", new KeyCodeCombination(KeyCode.B, KeyCombination.SHORTCUT_DOWN),
                         this::restartButtonTest),
                 item("Reset trigger peaks", null, this::resetPeaks),
-                item("Reset orientation", null, this::resetOrientation));
+                item("Reset orientation", null, this::resetOrientation),
+                new SeparatorMenuItem(),
+                item("Reset raw ranges", null, this::resetRaw));
+        // Everything but the last item is for gamepads
+        for (MenuItem i : controller.getItems()) {
+            if (i != controller.getItems().getLast()) i.disableProperty().bind(rawOnly);
+        }
 
         CheckMenuItem graph = new CheckMenuItem("Graph");
         graph.setAccelerator(new KeyCodeCombination(KeyCode.G, KeyCombination.SHORTCUT_DOWN));
         graph.selectedProperty().bindBidirectional(graphButton.selectedProperty());
+        graph.disableProperty().bind(rawOnly);
+        CheckMenuItem raw = new CheckMenuItem("Raw inputs");
+        raw.setAccelerator(new KeyCodeCombination(KeyCode.I, KeyCombination.SHORTCUT_DOWN));
+        raw.selectedProperty().bindBidirectional(rawButton.selectedProperty());
+        raw.disableProperty().bind(rawOnly);
         CheckMenuItem onTop = new CheckMenuItem("Always on top");
         onTop.selectedProperty().addListener((obs, was, now) -> stage.setAlwaysOnTop(now));
         MenuItem fullScreen = item("Full screen", new KeyCodeCombination(KeyCode.F11),
@@ -279,7 +305,7 @@ public final class PadLabApp extends Application {
                 item("Touchpad", new KeyCodeCombination(KeyCode.DIGIT4, KeyCombination.SHORTCUT_DOWN), () -> show(touchpadTab)),
                 item("Rumble", new KeyCodeCombination(KeyCode.DIGIT5, KeyCombination.SHORTCUT_DOWN), () -> show(rumbleTab)),
                 new SeparatorMenuItem(),
-                graph,
+                graph, raw,
                 new SeparatorMenuItem(),
                 onTop, fullScreen);
 
@@ -300,20 +326,33 @@ public final class PadLabApp extends Application {
         return item;
     }
 
-    /** The controller drawing or the graph, with a switch between them and the graph's controls. */
+    /** The controller drawing, the graph or the raw inputs, with a switch between them and their controls. */
     private Node centre() {
         ToggleGroup views = new ToggleGroup();
         controllerButton.setToggleGroup(views);
         graphButton.setToggleGroup(views);
+        rawButton.setToggleGroup(views);
         controllerButton.getStyleClass().add(Styles.LEFT_PILL);
-        graphButton.getStyleClass().add(Styles.RIGHT_PILL);
+        graphButton.getStyleClass().add(Styles.CENTER_PILL);
+        rawButton.getStyleClass().add(Styles.RIGHT_PILL);
+        controllerButton.disableProperty().bind(rawOnly);
+        graphButton.disableProperty().bind(rawOnly);
         controllerButton.setSelected(true);
-        // One of the two is always selected; turning the graph off shows the controller
+        // One of them is always selected; turning the graph or raw inputs off shows the controller
         views.selectedToggleProperty().addListener((obs, was, now) -> {
-            if (now == null) controllerButton.setSelected(true);
+            if (now == null) (rawOnly.get() ? rawButton : controllerButton).setSelected(true);
         });
         view.node().visibleProperty().bind(controllerButton.selectedProperty());
         graphView.node().visibleProperty().bind(graphButton.selectedProperty());
+        rawView.node().visibleProperty().bind(rawButton.selectedProperty());
+        rawOnly.addListener((obs, was, now) -> {
+            if (now) {
+                viewBeforeRaw = views.getSelectedToggle();
+                rawButton.setSelected(true);
+            } else {
+                viewBeforeRaw.setSelected(true);
+            }
+        });
 
         graphSeconds.getItems().setAll(2, 5, 10, 20);
         graphSeconds.setValue(5);
@@ -351,13 +390,21 @@ public final class PadLabApp extends Application {
         graphControls.setAlignment(Pos.CENTER_RIGHT);
         graphControls.visibleProperty().bind(graphButton.selectedProperty());
 
+        Button resetRaw = new Button("Reset ranges");
+        resetRaw.getStyleClass().add(Styles.SMALL);
+        resetRaw.setOnAction(e -> resetRaw());
+        HBox rawControls = new HBox(8, resetRaw);
+        rawControls.setAlignment(Pos.CENTER_RIGHT);
+        rawControls.visibleProperty().bind(rawButton.selectedProperty().and(picker.valueProperty().isNotNull()));
+
         javafx.scene.layout.Region spacer = new javafx.scene.layout.Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox bar = new HBox(0, controllerButton, graphButton, spacer, graphControls);
+        HBox bar = new HBox(0, controllerButton, graphButton, rawButton, spacer,
+                new StackPane(graphControls, rawControls));
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setMaxWidth(ControllerView.W);
 
-        StackPane canvases = new StackPane(view.node(), graphView.node());
+        StackPane canvases = new StackPane(view.node(), graphView.node(), rawView.node());
         // SDL_joystick.c drops changes within 1/80 of the range of an axis's first value until it
         // moves further once, to hide jitter on connection; at-rest noise is invisible until then.
         Label graphNote = new Label("SDL ignores changes under 1.25% on each axis until it first moves further, "
@@ -366,7 +413,15 @@ public final class PadLabApp extends Application {
         graphNote.setWrapText(true);
         graphNote.setMaxWidth(ControllerView.W);
         graphNote.visibleProperty().bind(graphButton.selectedProperty());
-        VBox centre = new VBox(10, bar, canvases, graphNote);
+        Label rawNote = new Label("What the device sends, before SDL maps it to a gamepad. Inputs are numbered from 0, "
+                + "as SDL does. Changes under 1.25% are ignored on each axis until it first moves further.");
+        rawNote.getStyleClass().addAll(Styles.TEXT_MUTED, Styles.TEXT_SMALL);
+        rawNote.setWrapText(true);
+        rawNote.setMaxWidth(ControllerView.W);
+        rawNote.visibleProperty().bind(rawButton.selectedProperty());
+        StackPane notes = new StackPane(graphNote, rawNote);
+        notes.setAlignment(Pos.TOP_CENTER);
+        VBox centre = new VBox(10, bar, canvases, notes);
         centre.setAlignment(Pos.TOP_CENTER);
         centre.setPadding(new Insets(12, 16, 16, 16));
         return centre;
@@ -461,7 +516,22 @@ public final class PadLabApp extends Application {
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         tabs.getStyleClass().add(Styles.DENSE);   // compact headers, so all five tabs fit side by side
         tabs.setPrefWidth(380);
-        return tabs;
+
+        // Shown instead of the tabs for a device that isn't a gamepad
+        Label why = new Label("SDL has no gamepad mapping for this device, so PadLab can't tell which input is a "
+                + "stick, a trigger or a named button. It shows them all by number instead; the tests in the "
+                + "tabs need a gamepad.");
+        Label how = new Label("Move each axis from end to end and press every button. The range each axis covered "
+                + "and the buttons that worked turn green. \"Reset ranges\" starts over.");
+        rawFacts.setWrapText(true);
+        for (Label l : List.of(why, how)) l.setWrapText(true);
+        VBox raw = new VBox(10, subheading("Device"), rawFacts, new Separator(), subheading("How to test it"), how,
+                new Separator(), subheading("Not a gamepad"), why);
+        raw.setPadding(new Insets(16));
+        raw.setPrefWidth(380);      // like the tabs; its unwrapped text would ask for far more
+        raw.visibleProperty().bind(rawOnly);
+        tabs.visibleProperty().bind(rawOnly.not());
+        return new StackPane(tabs, raw);
     }
 
     /** A tab whose content scrolls if it's taller than the window. */
@@ -676,6 +746,11 @@ public final class PadLabApp extends Application {
         peakL = peakR = 0;
     }
 
+    private void resetRaw() {
+        PadItem sel = picker.getValue();
+        if (service != null && sel != null) service.resetActivity(sel.id());
+    }
+
     private void rumble() {
         show(rumbleTab);
         withSelected(id -> service.rumble(id, lowMotor.getValue(), highMotor.getValue(),
@@ -710,9 +785,17 @@ public final class PadLabApp extends Application {
 
     private void tick(long now) {
         List<GamepadState> pads = service.snapshot();
-        syncPicker(pads);
+        List<JoystickState> joysticks = service.joysticks();
+        syncPicker(pads, joysticks);
 
         PadItem sel = picker.getValue();
+        rawOnly.set(sel != null && !sel.gamepad());
+        JoystickState raw = sel == null ? null
+                : joysticks.stream().filter(j -> j.id() == sel.id()).findFirst().orElse(null);
+        if (rawButton.isSelected()) {
+            if (raw != null) rawView.draw(raw);
+            else if (sel == null) rawView.drawMessage(CONNECT, CONNECT_DETAIL);
+        }
         GamepadState s = sel == null ? null
                 : pads.stream().filter(p -> p.id() == sel.id()).findFirst().orElse(null);
 
@@ -768,9 +851,11 @@ public final class PadLabApp extends Application {
         }
 
         if (s == null) {
-            info.setText("");
-            view.drawMessage("Connect a controller", "USB or Bluetooth — it shows up here as soon as SDL sees it");
-            graphView.drawMessage("Connect a controller", "USB or Bluetooth — it shows up here as soon as SDL sees it");
+            info.setText(raw == null ? "" : raw.typeName() + "  ·  " + raw.vidPid());
+            rawFacts.setText(raw == null ? "" : raw.name() + "\nType: " + raw.typeName() + "\nUSB ID: " + raw.vidPid()
+                    + "\nInputs: " + raw.inputs());
+            view.drawMessage(CONNECT, CONNECT_DETAIL);
+            graphView.drawMessage(CONNECT, CONNECT_DETAIL);
             leftReadout.setText("");
             rightReadout.setText("");
             triggerReadout.setText("");
@@ -1014,14 +1099,25 @@ public final class PadLabApp extends Application {
         showStatus("Dead zones copied", Styles.SUCCESS);
     }
 
-    private void syncPicker(List<GamepadState> pads) {
-        List<PadItem> items = pads.stream().map(p -> new PadItem(p.id(), p.name())).toList();
+    /** Lists the gamepads first, then the devices that aren't gamepads. */
+    private void syncPicker(List<GamepadState> pads, List<JoystickState> joysticks) {
+        List<PadItem> items = new ArrayList<>();
+        for (GamepadState p : pads) items.add(new PadItem(p.id(), p.name(), true));
+        for (JoystickState j : joysticks) {
+            if (!j.gamepad()) items.add(new PadItem(j.id(), j.name(), false));
+        }
         if (items.equals(picker.getItems())) return;
         PadItem previous = picker.getValue();
-        picker.getItems().setAll(items);
         PadItem keep = previous == null ? null
                 : items.stream().filter(i -> i.id() == previous.id()).findFirst().orElse(null);
+        // Some keyboards and mice also show up as joysticks. If one was selected only because
+        // nothing else was connected, a gamepad takes over when it's plugged in.
+        if (keep != null && !keep.gamepad() && !pickedByUser && items.getFirst().gamepad()) keep = null;
+        syncingPicker = true;
+        picker.getItems().setAll(items);
         picker.setValue(keep != null ? keep : items.isEmpty() ? null : items.getFirst());
+        syncingPicker = false;
+        if (keep == null) pickedByUser = false;
     }
 
     private void withSelected(java.util.function.IntConsumer action) {

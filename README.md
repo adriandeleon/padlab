@@ -20,6 +20,10 @@ What it does today:
   timestamped axis events. Each pixel column spans the lowest to highest value in its slice
   of time, so even a single-report glitch shows. Zoom ×10 shows noise near rest, and Pause
   freezes it to look closer
+- Raw inputs (Ctrl+I): every axis, hat and button by number, as the device sends them before
+  SDL maps them to a gamepad, with the range each axis has covered and the buttons that have
+  worked. Devices SDL has no gamepad mapping for, such as wheels, flight sticks and some
+  arcade boards, are listed after the gamepads and open in this view
 - 3-second stick drift test that suggests a dead zone for each stick: the drift it measured
   plus 3 points, at least 5%. "Copy dead zones" copies them as percentages and raw axis
   values for a game's settings. Above 25% it suggests none and says the stick is too far off
@@ -48,7 +52,7 @@ What it does today:
 
 Keyboard shortcuts: Ctrl+1 to Ctrl+5 switch tabs, Ctrl+R rumble, Ctrl+D drift test,
 Ctrl+T circularity test, Ctrl+P polling rate, Ctrl+B restart the button test,
-Ctrl+G graph, Ctrl+S save the test report, Ctrl+Shift+C copy it, F11 full screen,
+Ctrl+G graph, Ctrl+I raw inputs, Ctrl+S save the test report, Ctrl+Shift+C copy it, F11 full screen,
 F1 About, Ctrl+Q quit (Cmd on macOS). Starting a test from the menu or a shortcut opens
 its tab.
 
@@ -185,6 +189,7 @@ src/main/java/dev/padlab/
   AppInfo.java         version and environment details
   GamepadService.java  owns SDL3; polls all controllers at 250 Hz on one thread
   GamepadState.java    immutable snapshot the UI reads
+  JoystickState.java   the same for a device's raw inputs
   ButtonTest.java      button checklist and press log, with chatter detection
   DriftResult.java     drift test outcome and verdict
   TestReport.java      Markdown report of a controller's results
@@ -192,6 +197,8 @@ src/main/java/dev/padlab/
   PollingRate.java     report rate and jitter from event timestamps
   Orientation.java     orientation from gyroscope + accelerometer (quaternion)
   MotionView.java      3D view of the controller's orientation
+  RawView.java         draws a device's axes, hats and buttons by number
+  RawActivity.java     how far each raw axis went and which buttons were used
   sdl/Sdl3.java        hand-written FFM bindings for the SDL3 functions used
   sdl/BuiltInSdl.java  address lookup for SDL3 linked into native builds
   sdl/SdlLinkage.java  build-time switch for the linked-in path

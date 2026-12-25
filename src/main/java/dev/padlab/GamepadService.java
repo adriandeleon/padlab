@@ -8,6 +8,7 @@ import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +29,10 @@ public final class GamepadService implements AutoCloseable {
     /** Loop period while measuring the polling rate, so read-time timestamps stay close to arrival. */
     private static final long FAST_POLL_NANOS = TimeUnit.MICROSECONDS.toNanos(250);
 
+    // SDL_EventType values for raw input; their fields are laid out like the gamepad events'
+    private static final int EVENT_JOYSTICK_AXIS_MOTION = 0x600, EVENT_JOYSTICK_HAT_MOTION = 0x602,
+            EVENT_JOYSTICK_BUTTON_DOWN = 0x603;
+    private static final long HAT_INDEX = 20, HAT_VALUE = 21;
     // SDL_EventType values for gamepad input, and offsets into SDL_Event
     private static final int EVENT_GAMEPAD_AXIS_MOTION = 0x650, EVENT_GAMEPAD_BUTTON_DOWN = 0x651,
             EVENT_GAMEPAD_BUTTON_UP = 0x652;
@@ -73,6 +78,34 @@ public final class GamepadService implements AutoCloseable {
         int touchpads;
     }
 
+    /** A device's raw inputs; poller thread only. */
+    private static final class Raw {
+        final MemorySegment stick;
+        final String name;
+        final int type, vendor, product;
+        final short[] axes;
+        final boolean[] buttons;
+        final byte[] hats;
+        RawActivity activity;   // null until SDL has read the device once, so its first values are real
+
+        Raw(Sdl3 sdl, MemorySegment stick) {
+            this.stick = stick;
+            name = sdl.getJoystickName(stick);
+            type = sdl.getJoystickType(stick);
+            vendor = sdl.getJoystickVendor(stick);
+            product = sdl.getJoystickProduct(stick);
+            axes = new short[sdl.getNumJoystickAxes(stick)];
+            buttons = new boolean[sdl.getNumJoystickButtons(stick)];
+            hats = new byte[sdl.getNumJoystickHats(stick)];
+        }
+
+        void read(Sdl3 sdl) {
+            for (int i = 0; i < axes.length; i++) axes[i] = sdl.getJoystickAxis(stick, i);
+            for (int i = 0; i < buttons.length; i++) buttons[i] = sdl.getJoystickButton(stick, i);
+            for (int i = 0; i < hats.length; i++) hats[i] = sdl.getJoystickHat(stick, i);
+        }
+    }
+
     private final Sdl3 sdl;
     private final Thread thread;
     private final ConcurrentLinkedQueue<Runnable> commands = new ConcurrentLinkedQueue<>();
@@ -80,11 +113,13 @@ public final class GamepadService implements AutoCloseable {
     private final Map<Integer, int[]> power = new LinkedHashMap<>();          // poller thread only
     private final Map<Integer, Sensors> sensors = new LinkedHashMap<>();      // poller thread only
     private final Map<Integer, Layout> layouts = new LinkedHashMap<>();       // poller thread only
+    private final Map<Integer, Raw> raws = new LinkedHashMap<>();             // poller thread only
     private final ConcurrentLinkedQueue<ButtonEvent> buttonEvents = new ConcurrentLinkedQueue<>();
     private final AtomicInteger buttonEventCount = new AtomicInteger();
     private final ConcurrentLinkedQueue<AxisEvent> axisEvents = new ConcurrentLinkedQueue<>();
     private final AtomicInteger axisEventCount = new AtomicInteger();
     private volatile List<GamepadState> snapshot = List.of();
+    private volatile List<JoystickState> joysticks = List.of();
     private volatile boolean running = true;
 
     // Polling-rate measurement; poller thread only
@@ -151,6 +186,22 @@ public final class GamepadService implements AutoCloseable {
     /** Latest state of every connected controller, in connection order. */
     public List<GamepadState> snapshot() {
         return snapshot;
+    }
+
+    /**
+     * Latest raw inputs of every connected device, gamepads included, in connection order.
+     * A gamepad has the same id here as in {@link #snapshot()}.
+     */
+    public List<JoystickState> joysticks() {
+        return joysticks;
+    }
+
+    /** Forgets how far the device's axes went and which of its buttons were pressed. */
+    public void resetActivity(int id) {
+        commands.add(() -> {
+            Raw r = raws.get(id);
+            if (r != null && r.activity != null) r.activity.reset(r.axes, r.buttons, r.hats);
+        });
     }
 
     /** Button presses and releases since the last call, oldest first, for every controller. */
@@ -270,6 +321,7 @@ public final class GamepadService implements AutoCloseable {
                     if (type == EVENT_GAMEPAD_SENSOR_UPDATE) sensorEvent(event);
                     else if (type == EVENT_GAMEPAD_BUTTON_DOWN || type == EVENT_GAMEPAD_BUTTON_UP) buttonEvent(event);
                     else if (type == EVENT_GAMEPAD_AXIS_MOTION) axisEvent(event);
+                    else if (type >= EVENT_JOYSTICK_AXIS_MOTION && type <= EVENT_JOYSTICK_BUTTON_DOWN) rawEvent(type, event);
                 }
                 sdl.updateGamepads();
 
@@ -279,6 +331,7 @@ public final class GamepadService implements AutoCloseable {
                     boolean refreshPower = start >= nextPower;
                     if (refreshPower) nextPower = start + POWER_NANOS;
                     snapshot = readAll(refreshPower);
+                    joysticks = readRaw();
                 }
                 if (rateId >= 0) checkRateDone(start);
 
@@ -295,6 +348,8 @@ public final class GamepadService implements AutoCloseable {
         } finally {
             open.values().forEach(sdl::closeGamepad);
             open.clear();
+            raws.values().forEach(r -> sdl.closeJoystick(r.stick));
+            raws.clear();
             sdl.quit();
         }
     }
@@ -331,6 +386,20 @@ public final class GamepadService implements AutoCloseable {
                 Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, AXIS_INDEX)),
                 event.get(ValueLayout.JAVA_SHORT, AXIS_VALUE),
                 event.get(ValueLayout.JAVA_LONG, EVENT_TIMESTAMP)));
+    }
+
+    private void rawEvent(int type, MemorySegment event) {
+        Raw r = raws.get(event.get(ValueLayout.JAVA_INT, EVENT_WHICH));
+        if (r == null || r.activity == null) return;
+        if (type == EVENT_JOYSTICK_AXIS_MOTION) {
+            r.activity.axis(Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, AXIS_INDEX)),
+                    event.get(ValueLayout.JAVA_SHORT, AXIS_VALUE));
+        } else if (type == EVENT_JOYSTICK_HAT_MOTION) {
+            r.activity.hat(Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, HAT_INDEX)),
+                    event.get(ValueLayout.JAVA_BYTE, HAT_VALUE));
+        } else if (type == EVENT_JOYSTICK_BUTTON_DOWN) {
+            r.activity.button(Byte.toUnsignedInt(event.get(ValueLayout.JAVA_BYTE, BUTTON_INDEX)));
+        }
     }
 
     private void sensorEvent(MemorySegment event) {
@@ -391,6 +460,34 @@ public final class GamepadService implements AutoCloseable {
             }
             return false;
         });
+    }
+
+    /** Reads the raw inputs of every device, gamepads too, opening new ones and closing those that are gone. */
+    private List<JoystickState> readRaw() {
+        Set<Integer> present = new LinkedHashSet<>();
+        for (int id : sdl.getJoysticks()) present.add(id);
+        raws.entrySet().removeIf(e -> {
+            MemorySegment stick = e.getValue().stick;
+            if (present.contains(e.getKey()) && sdl.joystickConnected(stick)) return false;
+            sdl.closeJoystick(stick);
+            return true;
+        });
+        List<JoystickState> states = new ArrayList<>(raws.size());
+        for (var e : raws.entrySet()) {
+            Raw r = e.getValue();
+            r.read(sdl);
+            if (r.activity == null) r.activity = new RawActivity(r.axes, r.buttons.length, r.hats.length);
+            RawActivity a = r.activity;
+            states.add(new JoystickState(e.getKey(), open.containsKey(e.getKey()), r.name, r.type, r.vendor, r.product,
+                    r.axes.clone(), a.min(), a.max(), r.buttons.clone(), a.pressed(), r.hats.clone(), a.directions()));
+        }
+        // New devices are first read next time, once SDL has polled them
+        for (int id : present) {
+            if (raws.containsKey(id)) continue;
+            MemorySegment stick = sdl.openJoystick(id);
+            if (!stick.equals(MemorySegment.NULL)) raws.put(id, new Raw(sdl, stick));
+        }
+        return List.copyOf(states);
     }
 
     private Layout layout(MemorySegment pad) {

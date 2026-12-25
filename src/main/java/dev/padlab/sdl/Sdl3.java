@@ -15,6 +15,7 @@ import java.util.Locale;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
@@ -50,6 +51,10 @@ public final class Sdl3 {
     private final MethodHandle getGamepadAxis, getGamepadButton, gamepadHasButton, gamepadHasAxis, rumbleGamepad, rumbleGamepadTriggers;
     private final MethodHandle gamepadHasSensor, setGamepadSensorEnabled, getGamepadSensorDataRate;
     private final MethodHandle getNumGamepadTouchpads, getNumGamepadTouchpadFingers, getGamepadTouchpadFinger;
+    private final MethodHandle getJoysticks, openJoystick, closeJoystick, joystickConnected;
+    private final MethodHandle getJoystickName, getJoystickType, getJoystickVendor, getJoystickProduct;
+    private final MethodHandle getNumJoystickAxes, getNumJoystickButtons, getNumJoystickHats;
+    private final MethodHandle getJoystickAxis, getJoystickButton, getJoystickHat;
 
     private Sdl3(SymbolLookup lib, String loadedFrom) {
         this.loadedFrom = loadedFrom;
@@ -95,6 +100,21 @@ public final class Sdl3 {
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
         getGamepadTouchpadFinger = fn(lib, "SDL_GetGamepadTouchpadFinger",
                 FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+        getJoysticks = fn(lib, "SDL_GetJoysticks", FunctionDescriptor.of(ADDRESS, ADDRESS));
+        openJoystick = fn(lib, "SDL_OpenJoystick", FunctionDescriptor.of(ADDRESS, JAVA_INT));
+        closeJoystick = fn(lib, "SDL_CloseJoystick", FunctionDescriptor.ofVoid(ADDRESS));
+        joystickConnected = fn(lib, "SDL_JoystickConnected", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS));
+        getJoystickName = fn(lib, "SDL_GetJoystickName", FunctionDescriptor.of(ADDRESS, ADDRESS));
+        getJoystickType = fn(lib, "SDL_GetJoystickType", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        getJoystickVendor = fn(lib, "SDL_GetJoystickVendor", FunctionDescriptor.of(JAVA_SHORT, ADDRESS));
+        getJoystickProduct = fn(lib, "SDL_GetJoystickProduct", FunctionDescriptor.of(JAVA_SHORT, ADDRESS));
+        getNumJoystickAxes = fn(lib, "SDL_GetNumJoystickAxes", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        getNumJoystickButtons = fn(lib, "SDL_GetNumJoystickButtons", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        getNumJoystickHats = fn(lib, "SDL_GetNumJoystickHats", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        getJoystickAxis = fn(lib, "SDL_GetJoystickAxis", FunctionDescriptor.of(JAVA_SHORT, ADDRESS, JAVA_INT));
+        getJoystickButton = fn(lib, "SDL_GetJoystickButton", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT));
+        getJoystickHat = fn(lib, "SDL_GetJoystickHat", FunctionDescriptor.of(JAVA_BYTE, ADDRESS, JAVA_INT));
     }
 
     // ------------------------------------------------------------------ loading
@@ -224,9 +244,14 @@ public final class Sdl3 {
 
     /** Instance ids of the gamepads currently connected. */
     public int[] getGamepads() {
+        return ids(getGamepads);
+    }
+
+    /** Calls a function that returns an SDL_malloc'ed array of ids and sets its length. */
+    private int[] ids(MethodHandle function) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = arena.allocate(JAVA_INT);
-            MemorySegment ids = (MemorySegment) getGamepads.invokeExact(count);
+            MemorySegment ids = (MemorySegment) function.invokeExact(count);
             if (ids.equals(MemorySegment.NULL)) {
                 return new int[0];
             }
@@ -435,6 +460,118 @@ public final class Sdl3 {
             if (!ok) return null;
             return new float[]{down.get(JAVA_BOOLEAN, 0) ? 1 : 0,
                     xyp.get(JAVA_FLOAT, 0), xyp.get(JAVA_FLOAT, 4), xyp.get(JAVA_FLOAT, 8)};
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    // ------------------------------------------------------------------ joysticks (raw inputs)
+
+    /** Instance ids of every connected device, gamepads included. A gamepad has the same id here. */
+    public int[] getJoysticks() {
+        return ids(getJoysticks);
+    }
+
+    /**
+     * Returns the SDL_Joystick pointer, or {@link MemorySegment#NULL} on failure. A device that is
+     * also open as a gamepad can be opened too; each needs its own close.
+     */
+    public MemorySegment openJoystick(int instanceId) {
+        try {
+            return (MemorySegment) openJoystick.invokeExact(instanceId);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public void closeJoystick(MemorySegment stick) {
+        try {
+            closeJoystick.invokeExact(stick);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public boolean joystickConnected(MemorySegment stick) {
+        try {
+            return (boolean) joystickConnected.invokeExact(stick);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public String getJoystickName(MemorySegment stick) {
+        try {
+            String name = cString((MemorySegment) getJoystickName.invokeExact(stick));
+            return name.isEmpty() ? "Unknown device" : name;
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** An SDL_JoystickType. */
+    public int getJoystickType(MemorySegment stick) {
+        return count(getJoystickType, stick);
+    }
+
+    public int getJoystickVendor(MemorySegment stick) {
+        try {
+            return ((short) getJoystickVendor.invokeExact(stick)) & 0xFFFF;
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public int getJoystickProduct(MemorySegment stick) {
+        try {
+            return ((short) getJoystickProduct.invokeExact(stick)) & 0xFFFF;
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public int getNumJoystickAxes(MemorySegment stick) {
+        return count(getNumJoystickAxes, stick);
+    }
+
+    public int getNumJoystickButtons(MemorySegment stick) {
+        return count(getNumJoystickButtons, stick);
+    }
+
+    public int getNumJoystickHats(MemorySegment stick) {
+        return count(getNumJoystickHats, stick);
+    }
+
+    /** Calls a function that takes the device and returns an int; failures (-1) become 0. */
+    private static int count(MethodHandle function, MemorySegment stick) {
+        try {
+            return Math.max(0, (int) function.invokeExact(stick));
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Raw axis value, -32768..32767, whatever the axis is. */
+    public short getJoystickAxis(MemorySegment stick, int axis) {
+        try {
+            return (short) getJoystickAxis.invokeExact(stick, axis);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    public boolean getJoystickButton(MemorySegment stick, int button) {
+        try {
+            return (boolean) getJoystickButton.invokeExact(stick, button);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** SDL_HAT_* bits: 1 up, 2 right, 4 down, 8 left, 0 centred. */
+    public byte getJoystickHat(MemorySegment stick, int hat) {
+        try {
+            return (byte) getJoystickHat.invokeExact(stick, hat);
         } catch (Throwable t) {
             throw rethrow(t);
         }
