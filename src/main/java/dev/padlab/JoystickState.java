@@ -13,10 +13,13 @@ package dev.padlab;
  * @param pressed    which buttons have been pressed since the last reset
  * @param hats       current position of each hat, as {@link #UP} .. {@link #LEFT} bits
  * @param directions the directions each hat has been pushed to since the last reset
+ * @param key        which gamepad mappings are for it
+ * @param mapped     whether PadLab has a mapping of its own saved for it
  */
 public record JoystickState(int id, boolean gamepad, String name, int type, int vendor, int product,
                             short[] axes, short[] axisMin, short[] axisMax,
-                            boolean[] buttons, boolean[] pressed, byte[] hats, byte[] directions) {
+                            boolean[] buttons, boolean[] pressed, byte[] hats, byte[] directions,
+                            MappingKey key, boolean mapped) {
 
     /** SDL_HAT_* bits; a diagonal is two of them. */
     public static final int UP = 1, RIGHT = 2, DOWN = 4, LEFT = 8;

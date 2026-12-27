@@ -12,7 +12,7 @@ class RawActivityTest {
 
     private static JoystickState state(short[] axes, RawActivity a, boolean[] buttons, byte[] hats) {
         return new JoystickState(1, false, "Stick", 4, 0x044f, 0x0402, axes, a.min(), a.max(),
-                buttons, a.pressed(), hats, a.directions());
+                buttons, a.pressed(), hats, a.directions(), null, false);
     }
 
     @Test

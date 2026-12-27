@@ -5,6 +5,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SegmentAllocator;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
@@ -41,6 +42,9 @@ public final class Sdl3 {
     /** SDL_Event is a 128-byte union; the first field is the Uint32 event type. */
     public static final long EVENT_SIZE = 128;
 
+    /** SDL_GUID, which SDL passes by value: 16 bytes. */
+    private static final MemoryLayout GUID = MemoryLayout.structLayout(MemoryLayout.sequenceLayout(16, JAVA_BYTE));
+
     private static final Linker LINKER = Linker.nativeLinker();
 
     private final String loadedFrom;
@@ -55,6 +59,8 @@ public final class Sdl3 {
     private final MethodHandle getJoystickName, getJoystickType, getJoystickVendor, getJoystickProduct;
     private final MethodHandle getNumJoystickAxes, getNumJoystickButtons, getNumJoystickHats;
     private final MethodHandle getJoystickAxis, getJoystickButton, getJoystickHat;
+    private final MethodHandle getPlatform, getJoystickGuidForId, getGamepadMappingForId;
+    private final MethodHandle addGamepadMapping, addGamepadMappingsFromFile, reloadGamepadMappings;
 
     private Sdl3(SymbolLookup lib, String loadedFrom) {
         this.loadedFrom = loadedFrom;
@@ -115,6 +121,13 @@ public final class Sdl3 {
         getJoystickAxis = fn(lib, "SDL_GetJoystickAxis", FunctionDescriptor.of(JAVA_SHORT, ADDRESS, JAVA_INT));
         getJoystickButton = fn(lib, "SDL_GetJoystickButton", FunctionDescriptor.of(JAVA_BOOLEAN, ADDRESS, JAVA_INT));
         getJoystickHat = fn(lib, "SDL_GetJoystickHat", FunctionDescriptor.of(JAVA_BYTE, ADDRESS, JAVA_INT));
+
+        getPlatform = fn(lib, "SDL_GetPlatform", FunctionDescriptor.of(ADDRESS));
+        getJoystickGuidForId = fn(lib, "SDL_GetJoystickGUIDForID", FunctionDescriptor.of(GUID, JAVA_INT));
+        getGamepadMappingForId = fn(lib, "SDL_GetGamepadMappingForID", FunctionDescriptor.of(ADDRESS, JAVA_INT));
+        addGamepadMapping = fn(lib, "SDL_AddGamepadMapping", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        addGamepadMappingsFromFile = fn(lib, "SDL_AddGamepadMappingsFromFile", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        reloadGamepadMappings = fn(lib, "SDL_ReloadGamepadMappings", FunctionDescriptor.of(JAVA_BOOLEAN));
     }
 
     // ------------------------------------------------------------------ loading
@@ -572,6 +585,70 @@ public final class Sdl3 {
     public byte getJoystickHat(MemorySegment stick, int hat) {
         try {
             return (byte) getJoystickHat.invokeExact(stick, hat);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    // ------------------------------------------------------------------ gamepad mappings
+
+    /** What SDL calls this system in a mapping's platform field: "Linux", "macOS" or "Windows". */
+    public String getPlatform() {
+        try {
+            return cString((MemorySegment) getPlatform.invokeExact());
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** The 16 bytes that identify the kind of device to a mapping; all zero if the id is unknown. */
+    public byte[] getJoystickGuid(int instanceId) {
+        try (Arena arena = Arena.ofConfined()) {
+            // A struct returned by value: the linker wants an allocator to put it in
+            MemorySegment guid = (MemorySegment) getJoystickGuidForId.invokeExact((SegmentAllocator) arena, instanceId);
+            return guid.toArray(JAVA_BYTE);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** The mapping SDL uses for the device, whoever made it, or "" if it has none. */
+    public String getGamepadMapping(int instanceId) {
+        try {
+            MemorySegment text = (MemorySegment) getGamepadMappingForId.invokeExact(instanceId);
+            String mapping = cString(text);
+            free.invokeExact(text);
+            return mapping;
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Adds a mapping, or replaces the one for the same kind of device. Returns false if SDL can't read it. */
+    public boolean addGamepadMapping(String mapping) {
+        try (Arena arena = Arena.ofConfined()) {
+            return (int) addGamepadMapping.invokeExact(arena.allocateFrom(mapping)) >= 0;
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Adds the mappings in a file that are for this platform, one per line. Returns false if it can't be read. */
+    public boolean addGamepadMappingsFromFile(String path) {
+        try (Arena arena = Arena.ofConfined()) {
+            return (int) addGamepadMappingsFromFile.invokeExact(arena.allocateFrom(path)) >= 0;
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /**
+     * Drops every mapping that was added and goes back to SDL's own. Close all gamepads first:
+     * SDL frees the mappings that open ones point to.
+     */
+    public boolean reloadGamepadMappings() {
+        try {
+            return (boolean) reloadGamepadMappings.invokeExact();
         } catch (Throwable t) {
             throw rethrow(t);
         }

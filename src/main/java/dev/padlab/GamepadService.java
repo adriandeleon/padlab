@@ -2,6 +2,7 @@ package dev.padlab;
 
 import dev.padlab.sdl.Sdl3;
 
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -83,13 +84,16 @@ public final class GamepadService implements AutoCloseable {
         final MemorySegment stick;
         final String name;
         final int type, vendor, product;
+        final MappingKey key;
         final short[] axes;
         final boolean[] buttons;
         final byte[] hats;
+        boolean mapped;         // whether there's a mapping for it in PadLab's file
         RawActivity activity;   // null until SDL has read the device once, so its first values are real
 
-        Raw(Sdl3 sdl, MemorySegment stick) {
+        Raw(Sdl3 sdl, int id, MemorySegment stick) {
             this.stick = stick;
+            key = MappingKey.of(sdl.getJoystickGuid(id), sdl.getPlatform());
             name = sdl.getJoystickName(stick);
             type = sdl.getJoystickType(stick);
             vendor = sdl.getJoystickVendor(stick);
@@ -107,6 +111,7 @@ public final class GamepadService implements AutoCloseable {
     }
 
     private final Sdl3 sdl;
+    private final MappingFile mappings = MappingFile.inSettings();             // poller thread only
     private final Thread thread;
     private final ConcurrentLinkedQueue<Runnable> commands = new ConcurrentLinkedQueue<>();
     private final Map<Integer, MemorySegment> open = new LinkedHashMap<>();   // poller thread only
@@ -277,6 +282,82 @@ public final class GamepadService implements AutoCloseable {
         });
     }
 
+    /**
+     * Maps a device to a gamepad, now and in later runs, along with any others of the same kind.
+     * {@code onResult} gets null on success or an error message, and is called on the poller thread.
+     *
+     * @param extras fields to keep from an earlier mapping, from {@link MappingKey#extras}
+     */
+    public void saveMapping(int id, Map<MappingTarget, Binding> bindings, String extras, Consumer<String> onResult) {
+        commands.add(() -> {
+            Raw r = raws.get(id);
+            if (r == null) {
+                onResult.accept("The device was disconnected.");
+                return;
+            }
+            closeGamepads(r.key);       // reopened below, so its buttons are looked up again
+            String line = r.key.line(r.name, bindings, extras, false);
+            boolean added = sdl.addGamepadMapping(line);
+            if (added && !uses(id, bindings)) {
+                line = r.key.line(r.name, bindings, extras, true);
+                added = sdl.addGamepadMapping(line);
+            }
+            String error = null;
+            if (!added) {
+                error = "SDL didn't accept the mapping: " + sdl.getError();
+            } else if (!uses(id, bindings)) {
+                error = "SDL uses another mapping instead, probably from the SDL_GAMECONTROLLERCONFIG "
+                        + "environment variable, which Steam also sets.";
+            } else {
+                try {
+                    mappings.put(r.key, line);
+                } catch (IOException e) {
+                    error = "The mapping works until PadLab closes, but couldn't be saved: " + e;
+                }
+            }
+            syncConnected();
+            checkMapped();
+            onResult.accept(error);
+        });
+    }
+
+    /** Deletes PadLab's mapping for the device, so SDL's own is used again if it has one. Same contract. */
+    public void forgetMapping(int id, Consumer<String> onResult) {
+        commands.add(() -> {
+            Raw r = raws.get(id);
+            if (r == null) {
+                onResult.accept("The device was disconnected.");
+                return;
+            }
+            String error = null;
+            try {
+                mappings.remove(r.key);
+                closeGamepads(null);    // SDL frees every mapping
+                sdl.reloadGamepadMappings();
+                if (mappings.exists()) sdl.addGamepadMappingsFromFile(mappings.path().toString());
+            } catch (IOException e) {
+                error = "Could not change " + mappings.path() + ": " + e;
+            }
+            syncConnected();
+            checkMapped();
+            onResult.accept(error);
+        });
+    }
+
+    /**
+     * Gets the mapping SDL uses for a device, whoever made it, in the format of gamecontrollerdb.txt,
+     * or "" if it has none. {@code onResult} is called on the poller thread.
+     */
+    public void mapping(int id, Consumer<String> onResult) {
+        commands.add(() -> {
+            String mapping = sdl.getGamepadMapping(id);
+            if (!mapping.isEmpty() && !mapping.contains("platform:")) {
+                mapping += (mapping.endsWith(",") ? "" : ",") + "platform:" + sdl.getPlatform() + ",";
+            }
+            onResult.accept(mapping);
+        });
+    }
+
     /** Levels the orientation estimate and zeroes its yaw. */
     public void resetOrientation(int id) {
         commands.add(() -> {
@@ -300,6 +381,9 @@ public final class GamepadService implements AutoCloseable {
         if (!sdl.init(Sdl3.INIT_GAMEPAD)) {
             initError.accept("SDL_Init failed: " + sdl.getError());
             return;
+        }
+        if (mappings.exists() && !sdl.addGamepadMappingsFromFile(mappings.path().toString())) {
+            System.err.println("Could not read " + mappings.path() + ": " + sdl.getError());
         }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment event = arena.allocate(Sdl3.EVENT_SIZE, 8);
@@ -436,6 +520,40 @@ public final class GamepadService implements AutoCloseable {
         done.accept(result);
     }
 
+    /** Whether SDL maps the device this way. */
+    private boolean uses(int id, Map<MappingTarget, Binding> bindings) {
+        return sdl.getGamepadMapping(id).contains("," + MappingKey.bindings(bindings));
+    }
+
+    private boolean inFile(MappingKey key) {
+        try {
+            return mappings.contains(key);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private void checkMapped() {
+        raws.values().forEach(r -> r.mapped = inFile(r.key));
+    }
+
+    /** Closes the open gamepads of one kind, or all of them if it's null. {@link #syncConnected} opens them again. */
+    private void closeGamepads(MappingKey key) {
+        open.entrySet().removeIf(e -> {
+            Raw r = raws.get(e.getKey());
+            if (key != null && (r == null || !r.key.equals(key))) return false;
+            closed(e.getKey(), e.getValue());
+            return true;
+        });
+    }
+
+    private void closed(int id, MemorySegment pad) {
+        sdl.closeGamepad(pad);
+        power.remove(id);
+        sensors.remove(id);
+        layouts.remove(id);
+    }
+
     private void syncConnected() {
         int[] ids = sdl.getGamepads();
         Set<Integer> present = new HashSet<>();
@@ -452,10 +570,7 @@ public final class GamepadService implements AutoCloseable {
         }
         open.entrySet().removeIf(e -> {
             if (!present.contains(e.getKey()) || !sdl.gamepadConnected(e.getValue())) {
-                sdl.closeGamepad(e.getValue());
-                power.remove(e.getKey());
-                sensors.remove(e.getKey());
-                layouts.remove(e.getKey());
+                closed(e.getKey(), e.getValue());
                 return true;
             }
             return false;
@@ -479,13 +594,17 @@ public final class GamepadService implements AutoCloseable {
             if (r.activity == null) r.activity = new RawActivity(r.axes, r.buttons.length, r.hats.length);
             RawActivity a = r.activity;
             states.add(new JoystickState(e.getKey(), open.containsKey(e.getKey()), r.name, r.type, r.vendor, r.product,
-                    r.axes.clone(), a.min(), a.max(), r.buttons.clone(), a.pressed(), r.hats.clone(), a.directions()));
+                    r.axes.clone(), a.min(), a.max(), r.buttons.clone(), a.pressed(), r.hats.clone(), a.directions(),
+                    r.key, r.mapped));
         }
         // New devices are first read next time, once SDL has polled them
         for (int id : present) {
             if (raws.containsKey(id)) continue;
             MemorySegment stick = sdl.openJoystick(id);
-            if (!stick.equals(MemorySegment.NULL)) raws.put(id, new Raw(sdl, stick));
+            if (stick.equals(MemorySegment.NULL)) continue;
+            Raw r = new Raw(sdl, id, stick);
+            r.mapped = inFile(r.key);
+            raws.put(id, r);
         }
         return List.copyOf(states);
     }
