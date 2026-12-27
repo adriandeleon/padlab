@@ -81,6 +81,7 @@ public final class PadLabApp extends Application {
     private static final String CONNECT = "Connect a controller";
     private static final String CONNECT_DETAIL = "USB or Bluetooth — it shows up here as soon as SDL sees it";
     private static final String DRIFT_HINT = "Flick both sticks, let go of them, then start the test.";
+    private static final String TRIGGER_HINT = "Finds jumps, stops and triggers that don't return to 0.";
     private static final String RATE_HINT = "Keep both sticks moving in circles while it measures.";
 
     private static final String CHIP = "-fx-padding: 2 8; -fx-background-radius: 4; -fx-border-radius: 4; -fx-border-width: 1;";
@@ -150,6 +151,8 @@ public final class PadLabApp extends Application {
     private final Label rumbleResult = new Label();
     private final Button circularityButton = new Button();
     private final Label circularityResult = new Label("Rotate each stick around its edge to trace its outer range.");
+    private final Button triggerButton = new Button();
+    private final Label triggerResult = new Label(TRIGGER_HINT);
     private final Button rateButton = new Button("Measure polling rate (4 s)");
     private final Label rateResult = new Label(RATE_HINT);
     private final Slider lowMotor = new Slider(0, 1, Settings.DEFAULTS.lowMotor());
@@ -173,6 +176,9 @@ public final class PadLabApp extends Application {
     private final CircularityTest circleL = new CircularityTest();
     private final CircularityTest circleR = new CircularityTest();
     private boolean circularityRunning;
+    private final TriggerTest triggerL = new TriggerTest(), triggerR = new TriggerTest();
+    private TriggerResult travelL, travelR;     // null until a test has a result
+    private long triggerTestFrom;               // SDL time the running trigger test started at, 0 if it isn't running
     private boolean rateRunning;
     private Integer lastSelectedId;
 
@@ -361,6 +367,8 @@ public final class PadLabApp extends Application {
                         this::startDriftTest),
                 item("Test stick circularity", new KeyCodeCombination(KeyCode.T, KeyCombination.SHORTCUT_DOWN),
                         this::toggleCircularityTest),
+                item("Test triggers", new KeyCodeCombination(KeyCode.E, KeyCombination.SHORTCUT_DOWN),
+                        this::toggleTriggerTest),
                 item("Measure polling rate", new KeyCodeCombination(KeyCode.P, KeyCombination.SHORTCUT_DOWN),
                         this::measurePollingRate),
                 item("Restart button test", new KeyCodeCombination(KeyCode.B, KeyCombination.SHORTCUT_DOWN),
@@ -557,6 +565,10 @@ public final class PadLabApp extends Application {
         resetPeaks.getStyleClass().add(Styles.SMALL);
         resetPeaks.setOnAction(e -> resetPeaks());
 
+        triggerButton.setOnAction(e -> toggleTriggerTest());
+        triggerResult.setWrapText(true);
+        updateTriggerButton();
+
         // Buttons
         Button restart = new Button("Start over");
         restart.getStyleClass().add(Styles.SMALL);
@@ -599,7 +611,7 @@ public final class PadLabApp extends Application {
                 new Separator(), subheading("Polling rate"), rateButton, rateResult);
         buttonsTab = tab("Buttons",
                 subheading("Checklist"), checklistRow, checklist, checklistHint,
-                new Separator(), subheading("Triggers"), triggerReadout, resetPeaks,
+                new Separator(), subheading("Triggers"), triggerReadout, resetPeaks, triggerButton, triggerResult,
                 new Separator(), subheading("Log"), logSummary, log, chatterHint);
         motionTab = tab("Motion", motionView.node(), motionReadout, motionInfo, resetOrientation);
         touchpadTab = tab("Touchpad", touchReadout);
@@ -681,7 +693,8 @@ public final class PadLabApp extends Application {
         ButtonTest buttons = buttonTests.get(sel.id());
         if (s == null || buttons == null) return null;
         return new TestReport(s, LocalDateTime.now(), AppInfo.version(), service.sdlVersion(),
-                AppInfo.details(service).get("OS"), drift, circleL, circleR, rate, buttons, peakL, peakR);
+                AppInfo.details(service).get("OS"), drift, circleL, circleR, rate, buttons, peakL, peakR,
+                travelL, travelR);
     }
 
     private void saveReport(Stage stage) {
@@ -800,6 +813,86 @@ public final class PadLabApp extends Application {
         String reach = min == max ? min + "%" : min + "–" + max + "%";
         return String.format("%s: average error %.1f%%, reach %s, %.0f%% of directions",
                 name, t.averageError() * 100, reach, t.coverage() * 100);
+    }
+
+    private void toggleTriggerTest() {
+        PadItem sel = picker.getValue();
+        if (service == null || sel == null) return;
+        show(buttonsTab);
+        if (triggerTestFrom != 0) {
+            finishTriggerTest(service.sdlNanos());
+            return;
+        }
+        GamepadState s = service.snapshot().stream().filter(p -> p.id() == sel.id()).findFirst().orElse(null);
+        if (s == null) return;
+        travelL = travelR = null;
+        setResultStyle(triggerResult, null);
+        if (!s.triggers()) {
+            triggerResult.setText("This controller has no triggers.");
+            return;
+        }
+        triggerTestFrom = Math.max(1, service.sdlNanos());
+        triggerL.clear();
+        triggerR.clear();
+        triggerL.add(triggerTestFrom, s.axis(LEFT_TRIGGER));
+        triggerR.add(triggerTestFrom, s.axis(RIGHT_TRIGGER));
+        updateTriggerButton();
+    }
+
+    private void updateTriggerButton() {
+        boolean running = triggerTestFrom != 0;
+        triggerButton.setText(running ? "Finish trigger test" : "Test triggers");
+        triggerButton.getStyleClass().remove(Styles.ACCENT);
+        if (running) triggerButton.getStyleClass().add(Styles.ACCENT);
+    }
+
+    /** Shows how far the running test is, and ends it once both triggers are done. */
+    private void updateTriggerTest(GamepadState s, long now) {
+        TriggerTest.Progress l = triggerL.progress(now), r = triggerR.progress(now);
+        if (l.done() && r.done()) {
+            finishTriggerTest(now);
+            return;
+        }
+        triggerResult.setText("Pull each trigger slowly all the way, taking about 2 seconds, then let go of it. Do it "
+                + TriggerTest.PULLS + " times.\n" + triggerProgress(s.triggerName(0), l) + "\n"
+                + triggerProgress(s.triggerName(1), r));
+    }
+
+    private static String triggerProgress(String name, TriggerTest.Progress p) {
+        return name + ": " + Math.min(p.pulls(), TriggerTest.PULLS) + " of " + TriggerTest.PULLS
+                + (p.pulls() >= TriggerTest.PULLS ? p.done() ? ", done" : ", let go of it"
+                : p.tooFast() ? ". That was too fast to count" : "");
+    }
+
+    private void finishTriggerTest(long now) {
+        triggerTestFrom = 0;
+        updateTriggerButton();
+        PadItem sel = picker.getValue();
+        GamepadState s = sel == null ? null
+                : service.snapshot().stream().filter(p -> p.id() == sel.id()).findFirst().orElse(null);
+        if (s == null) return;
+        travelL = triggerL.result(now);
+        travelR = triggerR.result(now);
+        triggerResult.setText(triggerLine(s, 0, travelL) + "\n" + triggerLine(s, 1, travelR));
+        boolean problem = false;
+        for (TriggerResult r : Arrays.asList(travelL, travelR)) {
+            problem |= r != null && (!r.problems().isEmpty() || !r.full());
+        }
+        setResultStyle(triggerResult, problem ? Styles.WARNING
+                : travelL == null || travelR == null ? null : Styles.SUCCESS);
+    }
+
+    private static String triggerLine(GamepadState s, int side, TriggerResult r) {
+        String name = s.triggerName(side);
+        if (r == null) return name + ": no result, it needs " + TriggerTest.PULLS + " slow pulls.";
+        List<String> found = new ArrayList<>();
+        if (r.digital()) {
+            found.add("only reports 0% or 100%, like a button" + (s.isNintendo() ? ", which is normal here"
+                    : ". Some controllers are made that way"));
+        }
+        found.addAll(r.problems());
+        if (!r.full()) found.add(String.format("reaches only %.0f%%", r.furthest() * 100));
+        return name + ": " + (found.isEmpty() ? "smooth, and returns to 0." : String.join("; ", found) + ".");
     }
 
     private void measurePollingRate() {
@@ -992,6 +1085,10 @@ public final class PadLabApp extends Application {
         for (GamepadService.AxisEvent e : service.takeAxisEvents()) {
             AxisHistory h = histories.get(e.id());
             if (h != null) h.add(e.axis(), e.timestamp(), e.value());
+            if (triggerTestFrom != 0 && e.timestamp() >= triggerTestFrom && Objects.equals(e.id(), lastSelectedId)) {
+                if (e.axis() == LEFT_TRIGGER) triggerL.add(e.timestamp(), AxisHistory.scale(e.value()));
+                else if (e.axis() == RIGHT_TRIGGER) triggerR.add(e.timestamp(), AxisHistory.scale(e.value()));
+            }
         }
 
         for (GamepadState p : pads) {      // triggers are axes, so they're read from the live state
@@ -1010,6 +1107,11 @@ public final class PadLabApp extends Application {
             circularityResult.setText("Rotate each stick around its edge to trace its outer range.");
             setResultStyle(circularityResult, null);
             // Results belong to the controller they were measured on
+            triggerTestFrom = 0;
+            travelL = travelR = null;
+            updateTriggerButton();
+            triggerResult.setText(TRIGGER_HINT);
+            setResultStyle(triggerResult, null);
             drift = null;
             driftEnds = 0;
             showSuggestedDeadzones();
@@ -1049,6 +1151,7 @@ public final class PadLabApp extends Application {
             circleR.add(s.axis(RIGHT_X), s.axis(RIGHT_Y));
             showCircularity();
         }
+        if (triggerTestFrom != 0) updateTriggerTest(s, sdlNow);
         boolean traced = circularityRunning || circleL.coverage() > 0 || circleR.coverage() > 0;
         if (graphButton.isSelected()) {
             boolean paused = pausedHistory != null;

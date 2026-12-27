@@ -23,6 +23,9 @@ All notable changes to PadLab are listed here. The format follows
 - Compare tests (Ctrl+H, or "Save or compare results…" in the File menu): save a controller's
   results with a note, test it again later, and see what got better, worse or stayed the same.
   The comparison can be copied as Markdown.
+- Trigger test (Ctrl+E): pull each trigger slowly three times to find parts of the travel it
+  skips, sudden jumps, places where it stops, and a trigger that doesn't return to 0. The results
+  are in the test report and the comparison.
 
 ### Changed
 

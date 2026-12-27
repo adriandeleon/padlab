@@ -28,7 +28,7 @@ class ComparisonTest {
 
     private static SavedTest test(LocalDateTime time, String note, Double drift, Circle circle, Double hz, Double peak,
                                   Map<Integer, Integer> chatter) {
-        return new SavedTest(time, note, "Test Pad", "045e:028e", drift, drift, circle, null, hz, peak, null, chatter);
+        return new SavedTest(time, note, "Test Pad", "045e:028e", drift, drift, circle, null, hz, peak, null, null, null, chatter);
     }
 
     private static SavedTest empty() {
@@ -99,7 +99,8 @@ class ComparisonTest {
         buttons.record(SOUTH, false, 50_000_000);
         buttons.record(SOUTH, true, 55_000_000);
         TestReport r = new TestReport(PAD, TIME.plusNanos(123), "1", "3", "Linux", new DriftResult(0.01, 0.02, 0.08),
-                circle, new CircularityTest(), null, buttons, 0.3, 1);
+                circle, new CircularityTest(), null, buttons, 0.3, 1, null,
+                new TriggerResult(3, false, 1, 0.01, List.of(new TriggerResult.Range(0.3, 0.5)), 2, List.of()));
         SavedTest t = SavedTest.of(r, "  two\nlines ");
         assertEquals("two lines", t.note());
         assertEquals(TIME, t.time());
@@ -110,6 +111,34 @@ class ComparisonTest {
         assertNull(t.peakLeft(), "only brushed");
         assertEquals(1.0, t.peakRight());
         assertEquals(Map.of(SOUTH, 1), t.chatter());
+        assertNull(t.travelLeft());
+        assertEquals(new SavedTest.Travel(false, 0.2, 2, 0, 0.01), t.travelRight());
+    }
+
+    private static SavedTest travel(SavedTest.Travel t) {
+        return new SavedTest(TIME, "", "Test Pad", "045e:028e", null, null, null, null, null, null, null, t, null, Map.of());
+    }
+
+    @Test
+    void comparesSlowPulls() {
+        SavedTest smooth = travel(new SavedTest.Travel(false, 0, 0, 0, 0.001));
+        SavedTest worn = travel(new SavedTest.Travel(false, 0.15, 2, 1, 0.05));
+        Comparison c = Comparison.of(smooth, worn, PAD);
+        assertEquals(new Comparison.Row("LT slow pulls", "smooth", "skips 15%, 2 jumps, 1 stop", Change.WORSE), c.rows().getFirst());
+        assertEquals(new Comparison.Row("LT rests at", "0.1%", "5.0%", Change.WORSE), c.rows().getLast());
+        assertEquals(2, c.rows().size());
+        assertEquals(2, Comparison.of(worn, smooth, PAD).count(Change.BETTER));
+        assertEquals(2, Comparison.of(worn, worn, PAD).count(Change.SAME));
+        assertEquals(2, Comparison.of(empty(), smooth, PAD).count(Change.UNKNOWN));
+        assertEquals(Change.UNKNOWN, change(Comparison.of(smooth, travel(new SavedTest.Travel(true, 0, 0, 0, 0)), PAD), "LT slow pulls"));
+    }
+
+    @Test
+    void keepsSlowPullsInTheFile(@TempDir Path dir) throws IOException {
+        SavedTest t = travel(new SavedTest.Travel(false, 0.15, 2, 1, 0.05));
+        assertEquals(t, SavedTest.read(new TestHistory(dir).save(t).file()));
+        t = travel(new SavedTest.Travel(true, 0, 0, 0, 0));
+        assertEquals(t, SavedTest.read(new TestHistory(dir).save(t).file()));
     }
 
     @Test
@@ -131,7 +160,7 @@ class ComparisonTest {
         Files.writeString(dir.resolve("tests/empty.properties"), "");
         assertEquals(List.of(recent, old, old), h.of(old).stream().map(TestHistory.Entry::test).toList());
 
-        SavedTest other = new SavedTest(TIME, "", "Test Pad", "054c:0ce6", null, null, null, null, null, null, null, Map.of());
+        SavedTest other = new SavedTest(TIME, "", "Test Pad", "054c:0ce6", null, null, null, null, null, null, null, null, null, Map.of());
         assertTrue(h.of(other).isEmpty(), "another model");
         h.delete(h.of(old).getFirst());
         assertEquals(List.of(old, old), h.of(old).stream().map(TestHistory.Entry::test).toList());
@@ -152,12 +181,12 @@ class ComparisonTest {
 
     @Test
     void devicesWithoutAUsbIdGoByName() {
-        SavedTest a = new SavedTest(TIME, "", "One", "0000:0000", null, null, null, null, null, null, null, Map.of());
-        SavedTest b = new SavedTest(TIME, "", "Two", "0000:0000", null, null, null, null, null, null, null, Map.of());
+        SavedTest a = new SavedTest(TIME, "", "One", "0000:0000", null, null, null, null, null, null, null, null, null, Map.of());
+        SavedTest b = new SavedTest(TIME, "", "Two", "0000:0000", null, null, null, null, null, null, null, null, null, Map.of());
         assertFalse(a.sameModel(b));
         assertTrue(a.sameModel(a));
         assertTrue(empty().sameModel(new SavedTest(TIME, "", "Renamed", "045e:028e", null, null, null, null, null, null,
-                null, Map.of())), "mapping a controller can rename it");
+                null, null, null, Map.of())), "mapping a controller can rename it");
     }
 
     @Test

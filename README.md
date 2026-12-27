@@ -44,6 +44,8 @@ What it does today:
   as Markdown, with problems first and any test you skipped listed as not tested. It has no
   file paths or serial numbers, so it's safe to share
 - Trigger range with peak markers (does a full press reach 100%?)
+- Trigger test (Ctrl+E): pull each trigger slowly three times, and see whether it skips part of
+  its travel, jumps, stops partway or doesn't return to 0. See [Testing triggers](#testing-triggers)
 - Rumble test for the main motors and the Xbox trigger motors
 - Motion sensors (PlayStation, Switch Pro and others with a gyroscope or accelerometer):
   live rotation rates and acceleration, plus a 3D view of the controller's orientation.
@@ -60,10 +62,10 @@ What it does today:
 - About window with versions, environment ("Copy details" for bug reports) and licenses
 
 Keyboard shortcuts: Ctrl+1 to Ctrl+5 switch tabs, Ctrl+R rumble, Ctrl+D drift test,
-Ctrl+T circularity test, Ctrl+P polling rate, Ctrl+B restart the button test,
-Ctrl+G graph, Ctrl+I raw inputs, Ctrl+M map the controller, Ctrl+S save the test report,
-Ctrl+Shift+C copy it, Ctrl+H save or compare results, F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS). Starting a
-test from the menu or a shortcut opens its tab.
+Ctrl+T circularity test, Ctrl+E trigger test, Ctrl+P polling rate, Ctrl+B restart the button
+test, Ctrl+G graph, Ctrl+I raw inputs, Ctrl+M map the controller, Ctrl+S save the test report,
+Ctrl+Shift+C copy it, Ctrl+H save or compare results, F11 full screen, F1 About, Ctrl+Q quit
+(Cmd on macOS). Starting a test from the menu or a shortcut opens its tab.
 
 The polling rate comes from the timestamps SDL gives each input event, and SDL only
 sends events when something changes, so keep the sticks moving while it measures. On
@@ -71,14 +73,29 @@ Linux, controllers that use the kernel driver (evdev) get kernel timestamps. Oth
 drivers are timestamped when SDL reads them, so PadLab polls every 0.25 ms during the
 measurement to keep those timestamps close to when each report arrived.
 
+### Testing triggers
+
+PadLab can't see your finger, so one pull can't tell a worn trigger from an uneven pull. It takes
+three slow ones for each trigger, at least a second each, and looks for:
+
+- **Skips**: at least 5% of the travel that none of the pulls reported.
+- **Jumps**: a change of 8% or more between two reports, far too sudden for a slow pull. One is
+  enough, since a loose contact doesn't fail every time.
+- **Stops**: the value stands still for a moment at the same place in every pull. That's a flat
+  spot, or a stiff point where your finger stops too.
+- **Resting above 0**: it stays more than 2% pressed after you let go.
+
+Triggers that only report 0% or 100%, such as those on Switch controllers, are recognised and
+don't count as a fault.
+
 ### Comparing tests
 
 "Save or compare results…" in the File menu saves the results so far with a note. Later, it shows
 them next to new ones, or next to any other saved test of the same model.
 
 - No measurement comes out exactly the same twice, so small differences count as about the same:
-  up to 1.5 points of drift, 1 of circularity error, 2 of stick reach, 1 of trigger travel, and 5%
-  of the polling rate.
+  up to 1.5 points of drift, 1 of circularity error, 2 of stick reach, 1 of trigger travel or
+  resting position, 3 of skipped trigger travel, and 5% of the polling rate.
 - Something tested only once is listed, but never counted as better or worse. The same goes for
   circularity when a stick covered less than 90% of the directions.
 - A controller is recognised by its model, so two of the same model share one list. Use the note to
@@ -239,6 +256,8 @@ src/main/java/dev/padlab/
   DriftResult.java     drift test outcome and verdict
   TestReport.java      Markdown report of a controller's results
   CircularityTest.java furthest stick reach per direction, error against a circle
+  TriggerTest.java     finds skips, jumps and stops in slow trigger pulls
+  TriggerResult.java   what it found for one trigger
   PollingRate.java     report rate and jitter from event timestamps
   Orientation.java     orientation from gyroscope + accelerometer (quaternion)
   MotionView.java      3D view of the controller's orientation

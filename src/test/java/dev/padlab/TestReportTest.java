@@ -3,6 +3,7 @@ package dev.padlab;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Locale;
 
 import static dev.padlab.GamepadState.*;
@@ -32,9 +33,13 @@ class TestReportTest {
         return c;
     }
 
+    private static final TriggerResult SMOOTH = new TriggerResult(3, false, 1, 0, List.of(), 0, List.of());
+
+    /** Both triggers passed their test if they were pressed. */
     private static TestReport report(DriftResult drift, CircularityTest l, CircularityTest r, PollingRate rate,
                                      ButtonTest b, double peakL, double peakR) {
-        return new TestReport(pad("Test Pad"), TIME, "1.0", "3.4.22", "Linux", drift, l, r, rate, b, peakL, peakR);
+        TriggerResult travel = peakL > 0 ? SMOOTH : null;
+        return new TestReport(pad("Test Pad"), TIME, "1.0", "3.4.22", "Linux", drift, l, r, rate, b, peakL, peakR, travel, travel);
     }
 
     private static ButtonTest allPressed() {
@@ -52,7 +57,7 @@ class TestReportTest {
     void nothingTestedNeverLooksLikeAPass() {
         String m = report(null, new CircularityTest(), new CircularityTest(), null, new ButtonTest(), 0, 0).markdown();
         assertTrue(m.contains("- No tests were run."), m);
-        assertTrue(m.contains("- Not tested: buttons, stick drift, stick circularity, polling rate."), m);
+        assertTrue(m.contains("- Not tested: buttons, stick drift, stick circularity, polling rate, trigger travel."), m);
         assertFalse(m.contains("No problems found"), m);
         assertFalse(m.contains("works"), m);
     }
@@ -93,9 +98,24 @@ class TestReportTest {
         String m = report(null, circle(1), new CircularityTest(), null, b, 0, 0).markdown();
         assertFalse(m.contains("No tests were run"), m);
         assertTrue(m.contains("1 of 4 buttons and triggers responded, 1 button press in total."), m);
-        assertTrue(m.contains("Not tested: 3 buttons or triggers, stick drift, right stick circularity, polling rate."), m);
+        assertTrue(m.contains("Not tested: 3 buttons or triggers, stick drift, right stick circularity, polling rate, trigger travel."), m);
         assertTrue(m.contains("| B | not pressed |"), m);
         assertTrue(m.contains("| Right | not tested |"), m);
+    }
+
+    @Test
+    void slowPullsAreReported() {
+        TriggerResult worn = new TriggerResult(3, false, 1, 0.05, List.of(new TriggerResult.Range(0.3, 0.45)), 0, List.of());
+        TestReport r = new TestReport(pad("Test Pad"), TIME, "1.0", "3.4.22", "Linux", null, circle(1), circle(1), null,
+                new ButtonTest(), 1, 1, worn, new TriggerResult(3, true, 1, 0, List.of(), 0, List.of()));
+        String m = r.markdown();
+        assertTrue(m.contains("- **LT** skips from 30% to 45% in every pull.\n- **LT** rested at 5% after being let go.\n"), m);
+        assertTrue(m.contains("| LT | 100.0% | not smooth, see the summary | 5.0% |"), m);
+        assertTrue(m.contains("| RT | 100.0% | only 0% or 100%, like a button | 0.0% |"), m);
+        m = new TestReport(pad("Test Pad"), TIME, "1.0", "3.4.22", "Linux", null, circle(1), circle(1), null,
+                new ButtonTest(), 1, 1, SMOOTH, null).markdown();
+        assertTrue(m.contains("polling rate, RT travel."), m);
+        assertTrue(m.contains("| RT | 100.0% | not tested |  |"), m);
     }
 
     @Test
@@ -113,7 +133,7 @@ class TestReportTest {
     @Test
     void deviceNameCannotBreakTheMarkdownOrTheFileName() {
         TestReport r = new TestReport(pad("Pad | *X*\n../v2"), TIME, "1.0", "3.4.22", "Linux", null,
-                new CircularityTest(), new CircularityTest(), null, new ButtonTest(), 0, 0);
+                new CircularityTest(), new CircularityTest(), null, new ButtonTest(), 0, 0, null, null);
         assertTrue(r.markdown().contains("| Name | Pad \\| \\*X\\* ../v2 |"), r.markdown());
         assertEquals("padlab-pad-x-v2-2026-12-21-2130.md", r.fileName());
     }
