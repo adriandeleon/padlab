@@ -49,6 +49,8 @@ What it does today:
   live rotation rates and acceleration, plus a 3D view of the controller's orientation.
   Gravity keeps tilt accurate; yaw drifts slowly and has a reset button
 - Touchpad (PlayStation): each finger drawn on the controller, with position and pressure
+- Compare tests: save a controller's results, test it again after a repair or a few months, and
+  see what got better or worse (Ctrl+H). See [Comparing tests](#comparing-tests)
 - Remembers the window size, view, tab, dead zone, graph options, rumble strengths and
   "Always on top" between runs. See [Settings and mappings](#settings-and-mappings)
 - Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
@@ -60,7 +62,7 @@ What it does today:
 Keyboard shortcuts: Ctrl+1 to Ctrl+5 switch tabs, Ctrl+R rumble, Ctrl+D drift test,
 Ctrl+T circularity test, Ctrl+P polling rate, Ctrl+B restart the button test,
 Ctrl+G graph, Ctrl+I raw inputs, Ctrl+M map the controller, Ctrl+S save the test report,
-Ctrl+Shift+C copy it, F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS). Starting a
+Ctrl+Shift+C copy it, Ctrl+H save or compare results, F11 full screen, F1 About, Ctrl+Q quit (Cmd on macOS). Starting a
 test from the menu or a shortcut opens its tab.
 
 The polling rate comes from the timestamps SDL gives each input event, and SDL only
@@ -68,6 +70,19 @@ sends events when something changes, so keep the sticks moving while it measures
 Linux, controllers that use the kernel driver (evdev) get kernel timestamps. Other
 drivers are timestamped when SDL reads them, so PadLab polls every 0.25 ms during the
 measurement to keep those timestamps close to when each report arrived.
+
+### Comparing tests
+
+"Save or compare results…" in the File menu saves the results so far with a note. Later, it shows
+them next to new ones, or next to any other saved test of the same model.
+
+- No measurement comes out exactly the same twice, so small differences count as about the same:
+  up to 1.5 points of drift, 1 of circularity error, 2 of stick reach, 1 of trigger travel, and 5%
+  of the polling rate.
+- Something tested only once is listed, but never counted as better or worse. The same goes for
+  circularity when a stick covered less than 90% of the directions.
+- A controller is recognised by its model, so two of the same model share one list. Use the note to
+  tell them apart.
 
 ### Settings and mappings
 
@@ -81,6 +96,8 @@ PadLab keeps its files in one folder:
 
 `settings.properties` holds what PadLab remembers between runs. It's saved a second after a
 change and when PadLab closes. Delete it while PadLab is closed to go back to the defaults.
+
+The `tests` folder holds the saved tests, one file each.
 
 `gamecontrollerdb.txt` holds the mappings you make, one per line in SDL's own format. PadLab
 loads them at startup, and uses them for every controller of the same model. Lines from the
@@ -233,6 +250,10 @@ src/main/java/dev/padlab/
   Binding.java         one raw input, as a mapping refers to it
   MappingKey.java      which devices a mapping is for, and SDL's text format
   MappingFile.java     the mappings kept between runs
+  SavedTest.java       one controller's results, kept to compare later, and its file
+  TestHistory.java     the saved tests
+  Comparison.java      two tests side by side: what got better or worse
+  CompareWindow.java   the window that saves and compares them
   Settings.java        what else is kept between runs, and its file
   SettingsFolder.java  where those files are on each system
   sdl/Sdl3.java        hand-written FFM bindings for the SDL3 functions used
