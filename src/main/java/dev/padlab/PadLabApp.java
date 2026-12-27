@@ -13,7 +13,9 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.application.ColorScheme;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -47,6 +49,7 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.stage.Window;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 
@@ -108,6 +111,7 @@ public final class PadLabApp extends Application {
     private final RawView rawView = new RawView();
     private final ToggleButton rawButton = new ToggleButton("Raw");
     private final BooleanProperty rawOnly = new SimpleBooleanProperty();   // the selected device isn't a gamepad
+    private final BooleanProperty mapped = new SimpleBooleanProperty();    // PadLab has its own mapping for it
     private Toggle viewBeforeRaw;      // what to go back to when a gamepad is selected again
     private final Label rawFacts = new Label();
     private boolean syncingPicker, pickedByUser;
@@ -285,6 +289,14 @@ public final class PadLabApp extends Application {
         for (MenuItem i : controller.getItems()) {
             if (i != controller.getItems().getLast()) i.disableProperty().bind(rawOnly);
         }
+        MenuItem map = item("Map buttons and sticks…", new KeyCodeCombination(KeyCode.M, KeyCombination.SHORTCUT_DOWN),
+                () -> map(stage));
+        MenuItem copyMapping = item("Copy mapping", null, this::copyMapping);
+        MenuItem forget = item("Forget my mapping…", null, () -> forgetMapping(stage));
+        map.disableProperty().bind(picker.valueProperty().isNull());
+        copyMapping.disableProperty().bind(picker.valueProperty().isNull().or(rawOnly));
+        forget.disableProperty().bind(mapped.not());
+        controller.getItems().addAll(new SeparatorMenuItem(), map, copyMapping, forget);
 
         CheckMenuItem graph = new CheckMenuItem("Graph");
         graph.setAccelerator(new KeyCodeCombination(KeyCode.G, KeyCombination.SHORTCUT_DOWN));
@@ -525,8 +537,13 @@ public final class PadLabApp extends Application {
                 + "and the buttons that worked turn green. \"Reset ranges\" starts over.");
         rawFacts.setWrapText(true);
         for (Label l : List.of(why, how)) l.setWrapText(true);
-        VBox raw = new VBox(10, subheading("Device"), rawFacts, new Separator(), subheading("How to test it"), how,
-                new Separator(), subheading("Not a gamepad"), why);
+        Label mapHint = new Label("If it does have a gamepad's buttons and sticks, show PadLab which is which. "
+                + "Then every test works with it.");
+        mapHint.setWrapText(true);
+        Button map = new Button("Map as a gamepad…");
+        map.setOnAction(e -> map(map.getScene().getWindow()));
+        VBox raw = new VBox(10, subheading("Device"), rawFacts, new Separator(), subheading("Not a gamepad"), why,
+                mapHint, map, new Separator(), subheading("How to test it"), how);
         raw.setPadding(new Insets(16));
         raw.setPrefWidth(380);      // like the tabs; its unwrapped text would ask for far more
         raw.visibleProperty().bind(rawOnly);
@@ -751,6 +768,61 @@ public final class PadLabApp extends Application {
         if (service != null && sel != null) service.resetActivity(sel.id());
     }
 
+    /** Opens the mapping wizard for the selected device. */
+    private void map(Window owner) {
+        PadItem sel = picker.getValue();
+        if (service == null || sel == null) return;
+        service.mapping(sel.id(), known -> Platform.runLater(() ->
+                service.joysticks().stream().filter(j -> j.id() == sel.id()).findFirst().ifPresent(device ->
+                        MappingWindow.show(owner, service, device, known, () -> {
+                            remapped(device.id());
+                            showStatus("Mapping saved. PadLab uses it whenever this controller is connected.",
+                                    Styles.SUCCESS);
+                        }))));
+    }
+
+    private void copyMapping() {
+        withSelected(id -> service.mapping(id, mapping -> Platform.runLater(() -> {
+            if (mapping.isEmpty()) {
+                showStatus("SDL has no mapping for this controller", Styles.WARNING);
+                return;
+            }
+            ClipboardContent c = new ClipboardContent();
+            c.putString(mapping);
+            Clipboard.getSystemClipboard().setContent(c);
+            showStatus("Mapping copied, in SDL's gamecontrollerdb.txt format", Styles.SUCCESS);
+        })));
+    }
+
+    private void forgetMapping(Window owner) {
+        PadItem sel = picker.getValue();
+        if (sel == null) return;
+        Alert ask = new Alert(Alert.AlertType.CONFIRMATION, "SDL's own mapping is used again, if it has one. "
+                + "To keep a copy of yours, cancel and choose \"Copy mapping\" first.");
+        ask.initOwner(owner);
+        ask.setTitle("Forget mapping");
+        ask.setHeaderText("Forget your mapping for " + sel.name() + "?");
+        ((Button) ask.getDialogPane().lookupButton(ButtonType.OK)).setText("Forget");
+        if (ask.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+        service.forgetMapping(sel.id(), error -> Platform.runLater(() -> {
+            remapped(sel.id());
+            if (error != null) showStatus(error, Styles.DANGER);
+            else showStatus("Mapping forgotten", Styles.SUCCESS);
+        }));
+    }
+
+    /** Clears the results of a controller, and any others of its kind: they went by the old mapping. */
+    private void remapped(int id) {
+        MappingKey key = service.joysticks().stream().filter(j -> j.id() == id).map(JoystickState::key)
+                .findFirst().orElse(null);
+        for (JoystickState j : service.joysticks()) {
+            if (!j.key().equals(key)) continue;
+            buttonTests.remove(j.id());
+            histories.remove(j.id());
+        }
+        if (Objects.equals(lastSelectedId, id)) lastSelectedId = null;     // clears the rest on the next frame
+    }
+
     private void rumble() {
         show(rumbleTab);
         withSelected(id -> service.rumble(id, lowMotor.getValue(), highMotor.getValue(),
@@ -790,6 +862,7 @@ public final class PadLabApp extends Application {
 
         PadItem sel = picker.getValue();
         rawOnly.set(sel != null && !sel.gamepad());
+        mapped.set(sel != null && joysticks.stream().anyMatch(j -> j.id() == sel.id() && j.mapped()));
         JoystickState raw = sel == null ? null
                 : joysticks.stream().filter(j -> j.id() == sel.id()).findFirst().orElse(null);
         if (rawButton.isSelected()) {

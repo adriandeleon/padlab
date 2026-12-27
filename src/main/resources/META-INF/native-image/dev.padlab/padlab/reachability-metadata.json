@@ -8,7 +8,9 @@
     "downcalls": [
       { "returnType": "jint",     "parameterTypes": [] },
       { "returnType": "jlong",    "parameterTypes": [] },
+      { "returnType": "jboolean", "parameterTypes": [] },
       { "returnType": "jboolean", "parameterTypes": ["jint"] },
+      { "returnType": "struct(sequence(16, jbyte))", "parameterTypes": ["jint"] },
       { "returnType": "void",     "parameterTypes": [] },
       { "returnType": "void*",    "parameterTypes": [] },
       { "returnType": "jboolean", "parameterTypes": ["void*", "void*"] },

@@ -29,6 +29,8 @@ static const struct { const char *name; void *addr; } TABLE[] = {
     E(SDL_GetJoystickName), E(SDL_GetJoystickType), E(SDL_GetJoystickVendor), E(SDL_GetJoystickProduct),
     E(SDL_GetNumJoystickAxes), E(SDL_GetNumJoystickButtons), E(SDL_GetNumJoystickHats),
     E(SDL_GetJoystickAxis), E(SDL_GetJoystickButton), E(SDL_GetJoystickHat),
+    E(SDL_GetPlatform), E(SDL_GetJoystickGUIDForID), E(SDL_GetGamepadMappingForID),
+    E(SDL_AddGamepadMapping), E(SDL_AddGamepadMappingsFromFile), E(SDL_ReloadGamepadMappings),
 };
 
 void *padlab_sdl_symbol(const char *name) {

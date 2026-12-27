@@ -13,6 +13,11 @@ All notable changes to PadLab are listed here. The format follows
   the buttons that have worked.
 - Devices SDL has no gamepad mapping for, such as wheels, flight sticks and some arcade
   boards, are now listed too, and open in the raw inputs view.
+- Mapping wizard (Ctrl+M, or "Map as a gamepad…" next to the raw inputs): press each control
+  as it lights up, try the result, and save it. Controllers SDL doesn't know then work with
+  every test, and wrong mappings can be fixed one control at a time. Mappings are kept in
+  SDL's `gamecontrollerdb.txt` format in PadLab's settings folder.
+- "Copy mapping" and "Forget my mapping" in the Controller menu.
 
 ## [0.2.0] - 2026-12-22
 
