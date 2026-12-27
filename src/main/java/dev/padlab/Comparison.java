@@ -33,7 +33,7 @@ public record Comparison(SavedTest before, SavedTest after, List<Row> rows) {
     // Differences up to these count as the same
     /** A stick doesn't settle in the same place every time. */
     static final double DRIFT = 0.015;
-    static final double ERROR = 0.01, REACH = 0.02, PRESS = 0.01;
+    static final double ERROR = 0.01, REACH = 0.02, PRESS = 0.01, REST = 0.01, SKIPPED = 0.03;
     /** As a fraction of the rate. */
     static final double RATE = 0.05;
     /** Share of directions a stick must have covered for its outline to be comparable. */
@@ -50,6 +50,8 @@ public record Comparison(SavedTest before, SavedTest after, List<Row> rows) {
         circle(r, "Right stick", before.circleRight(), after.circleRight());
         higher(r, pad.triggerName(0) + " furthest press", before.peakLeft(), after.peakLeft());
         higher(r, pad.triggerName(1) + " furthest press", before.peakRight(), after.peakRight());
+        travel(r, pad.triggerName(0), before.travelLeft(), after.travelLeft());
+        travel(r, pad.triggerName(1), before.travelRight(), after.travelRight());
         Double a = before.pollingHz(), b = after.pollingHz();
         if (a != null || b != null) {
             r.add(new Row("Polling rate", hz(a), hz(b), a == null || b == null ? Change.UNKNOWN
@@ -76,6 +78,27 @@ public record Comparison(SavedTest before, SavedTest after, List<Row> rows) {
                 circleText(b, b == null ? 0 : b.error()), both ? change(a.error() - b.error(), ERROR) : Change.UNKNOWN));
         r.add(new Row(stick + " shortest reach", circleText(a, a == null ? 0 : a.shortest()),
                 circleText(b, b == null ? 0 : b.shortest()), both ? change(b.shortest() - a.shortest(), REACH) : Change.UNKNOWN));
+    }
+
+    private static void travel(List<Row> r, String trigger, SavedTest.Travel a, SavedTest.Travel b) {
+        if (a == null && b == null) return;
+        Change c;
+        if (a == null || b == null || a.digital() != b.digital()) c = Change.UNKNOWN;
+        else if (a.smooth() != b.smooth()) c = b.smooth() ? Change.BETTER : Change.WORSE;
+        else c = change(a.skipped() - b.skipped(), SKIPPED);
+        r.add(new Row(trigger + " slow pulls", travelText(a), travelText(b), c));
+        lower(r, trigger + " rests at", a == null ? null : a.rest(), b == null ? null : b.rest(), REST);
+    }
+
+    private static String travelText(SavedTest.Travel t) {
+        if (t == null) return NOT_TESTED;
+        if (t.digital()) return "like a button";
+        if (t.smooth()) return "smooth";
+        List<String> s = new ArrayList<>();
+        if (t.skipped() > 0) s.add(String.format(Locale.ROOT, "skips %.0f%%", t.skipped() * 100));
+        if (t.jumps() > 0) s.add(t.jumps() + (t.jumps() == 1 ? " jump" : " jumps"));
+        if (t.flats() > 0) s.add(t.flats() + (t.flats() == 1 ? " stop" : " stops"));
+        return String.join(", ", s);
     }
 
     private static String circleText(SavedTest.Circle c, double value) {

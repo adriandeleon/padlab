@@ -22,10 +22,13 @@ import static dev.padlab.ButtonTest.RT;
  * @param buttons button checklist and log
  * @param peakL   furthest the left trigger was pressed, 0..1
  * @param peakR   the same for the right trigger
+ * @param travelL result of the trigger test for the left trigger, or null if it wasn't run
+ * @param travelR the same for the right trigger
  */
 public record TestReport(GamepadState pad, LocalDateTime time, String appVersion, String sdlVersion, String os,
                          DriftResult drift, CircularityTest circleL, CircularityTest circleR, PollingRate rate,
-                         ButtonTest buttons, double peakL, double peakR) {
+                         ButtonTest buttons, double peakL, double peakR,
+                         TriggerResult travelL, TriggerResult travelR) {
 
     private static final String NOT_TESTED = "Not tested.\n";
     /** A trigger that peaks below this didn't reach the end of its travel. */
@@ -59,12 +62,12 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         buttons(t);
         if (pad.triggers()) {
             t.append("\n## Triggers\n\n");
-            if (peakL == 0 && peakR == 0) {
+            if (peakL == 0 && peakR == 0 && travelL == null && travelR == null) {
                 t.append(NOT_TESTED);
             } else {
-                t.append("| Trigger | Furthest press |\n|---|---|\n");
-                row(t, pad.triggerName(0), press(peakL));
-                row(t, pad.triggerName(1), press(peakR));
+                t.append("| Trigger | Furthest press | Slow pulls | Rests at |\n|---|---|---|---|\n");
+                trigger(t, 0, peakL, travelL);
+                trigger(t, 1, peakR, travelR);
             }
         }
         t.append("\n## Stick drift\n\n");
@@ -130,6 +133,8 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         if (pad.triggers()) {
             shortPress(f, pad.triggerName(0), peakL);
             shortPress(f, pad.triggerName(1), peakR);
+            travel(f, pad.triggerName(0), travelL);
+            travel(f, pad.triggerName(1), travelR);
         }
         return f;
     }
@@ -148,6 +153,11 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         }
     }
 
+    private static void travel(List<String> f, String trigger, TriggerResult r) {
+        if (r == null) return;
+        for (String problem : r.problems()) f.add("**" + trigger + "** " + problem + ".");
+    }
+
     private List<String> notTested() {
         List<String> n = new ArrayList<>();
         List<String> left = untestedControls();
@@ -158,11 +168,16 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         else if (circleL.coverage() == 0) n.add("left stick circularity");
         else if (circleR.coverage() == 0) n.add("right stick circularity");
         if (rate == null) n.add("polling rate");
+        if (pad.triggers()) {
+            if (travelL == null && travelR == null) n.add("trigger travel");
+            else if (travelL == null) n.add(pad.triggerName(0) + " travel");
+            else if (travelR == null) n.add(pad.triggerName(1) + " travel");
+        }
         return n;
     }
 
     private boolean nothingRun() {
-        return drift == null && rate == null && circleL.coverage() == 0 && circleR.coverage() == 0
+        return drift == null && rate == null && travelL == null && travelR == null && circleL.coverage() == 0 && circleR.coverage() == 0
                 && untestedControls().size() == controls().size();
     }
 
@@ -227,6 +242,11 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
         } else {
             row(t, stick, percent(c.averageError()), percent(c.minReach()), percent(c.maxReach()), whole(c.coverage()));
         }
+    }
+
+    private void trigger(StringBuilder t, int side, double peak, TriggerResult r) {
+        row(t, pad.triggerName(side), press(peak), r == null ? "not tested" : r.digital() ? "only 0% or 100%, like a button"
+                : r.smooth() ? "smooth" : "not smooth, see the summary", r == null ? "" : percent(r.rest()));
     }
 
     private static String suggested(OptionalInt percent) {
