@@ -165,6 +165,7 @@ public final class PadLabApp extends Application {
     private boolean logDirty = true;
 
     private double peakL, peakR;
+    private final TestHistory history = TestHistory.inSettings();
     private long driftEnds;          // 0 when no test is running
     private double driftMaxL, driftMaxR;
     private DriftResult drift;       // of the selected controller, null if not tested
@@ -345,9 +346,12 @@ public final class PadLabApp extends Application {
                 () -> saveReport(stage));
         MenuItem copy = item("Copy test report", new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN,
                 KeyCombination.SHIFT_DOWN), this::copyReport);
+        MenuItem compare = item("Save or compare results…", new KeyCodeCombination(KeyCode.H, KeyCombination.SHORTCUT_DOWN),
+                () -> compare(stage));
         save.disableProperty().bind(picker.valueProperty().isNull().or(rawOnly));
+        compare.disableProperty().bind(picker.valueProperty().isNull().or(rawOnly));
         copy.disableProperty().bind(picker.valueProperty().isNull().or(rawOnly));
-        Menu file = new Menu("File", null, save, copy, new SeparatorMenuItem(), quit);
+        Menu file = new Menu("File", null, save, copy, new SeparatorMenuItem(), compare, new SeparatorMenuItem(), quit);
 
         Menu controller = new Menu("Controller", null,
                 item("Rumble 1 s", new KeyCodeCombination(KeyCode.R, KeyCombination.SHORTCUT_DOWN), this::rumble),
@@ -705,6 +709,11 @@ public final class PadLabApp extends Application {
         c.putString(report.markdown());
         Clipboard.getSystemClipboard().setContent(c);
         showStatus("Report copied", Styles.SUCCESS);
+    }
+
+    private void compare(Stage stage) {
+        TestReport report = report();
+        if (report != null) CompareWindow.show(stage, history, report);
     }
 
     /** Shows a message in the status bar for a few seconds, then the SDL version again. */

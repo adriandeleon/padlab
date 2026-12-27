@@ -20,6 +20,9 @@ All notable changes to PadLab are listed here. The format follows
 - "Copy mapping" and "Forget my mapping" in the Controller menu.
 - PadLab remembers the window size, view, tab, dead zone, graph options, rumble strengths and
   "Always on top" between runs.
+- Compare tests (Ctrl+H, or "Save or compare results…" in the File menu): save a controller's
+  results with a note, test it again later, and see what got better, worse or stayed the same.
+  The comparison can be copied as Markdown.
 
 ### Changed
 

@@ -255,7 +255,7 @@ public record TestReport(GamepadState pad, LocalDateTime time, String appVersion
     }
 
     /** Controller names come from the device, so keep them from being read as Markdown. */
-    private static String escape(String text) {
+    static String escape(String text) {
         return text.replaceAll("\\s+", " ").trim().replaceAll("([\\\\`*_\\[\\]<>|#])", "\\\\$1");
     }
 }
