@@ -18,6 +18,13 @@ All notable changes to PadLab are listed here. The format follows
   every test, and wrong mappings can be fixed one control at a time. Mappings are kept in
   SDL's `gamecontrollerdb.txt` format in PadLab's settings folder.
 - "Copy mapping" and "Forget my mapping" in the Controller menu.
+- PadLab remembers the window size, view, tab, dead zone, graph options, rumble strengths and
+  "Always on top" between runs.
+
+### Changed
+
+- If the Motion or Touchpad tab was open when its controller is unplugged, it opens again when
+  a controller that has it is connected.
 
 ## [0.2.0] - 2026-12-22
 

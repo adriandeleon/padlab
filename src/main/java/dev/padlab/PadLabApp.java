@@ -8,8 +8,10 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.value.ObservableValue;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.application.ColorScheme;
@@ -47,6 +49,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 import javafx.stage.Window;
@@ -127,6 +130,8 @@ public final class PadLabApp extends Application {
     private final Label touchReadout = mono();
 
     private final TabPane tabs = new TabPane();
+    private boolean leavingTab;        // the tab is changing because of the controller, not the user
+    private Tab wantedTab;             // the one last chosen, which this controller may not have
     private Tab sticksTab, buttonsTab, motionTab, touchpadTab, rumbleTab;
     private final ComboBox<PadItem> picker = new ComboBox<>();
     private final Label info = new Label();
@@ -134,7 +139,7 @@ public final class PadLabApp extends Application {
     private final PauseTransition statusReset = new PauseTransition(Duration.seconds(6));
     private String sdlStatus = "";
 
-    private final Slider deadzone = new Slider(0, 0.30, 0.08);
+    private final Slider deadzone = new Slider(0, Settings.MAX_DEAD_ZONE, Settings.DEFAULTS.deadZone());
     private final Label deadzoneValue = new Label();
     private final Label leftReadout = mono();
     private final Label rightReadout = mono();
@@ -147,8 +152,8 @@ public final class PadLabApp extends Application {
     private final Label circularityResult = new Label("Rotate each stick around its edge to trace its outer range.");
     private final Button rateButton = new Button("Measure polling rate (4 s)");
     private final Label rateResult = new Label(RATE_HINT);
-    private final Slider lowMotor = new Slider(0, 1, 0.6);
-    private final Slider highMotor = new Slider(0, 1, 0.6);
+    private final Slider lowMotor = new Slider(0, 1, Settings.DEFAULTS.lowMotor());
+    private final Slider highMotor = new Slider(0, 1, Settings.DEFAULTS.highMotor());
 
     private final Map<Integer, ButtonTest> buttonTests = new HashMap<>();   // per controller id
     private final FlowPane checklist = new FlowPane(6, 6);
@@ -170,6 +175,12 @@ public final class PadLabApp extends Application {
     private boolean rateRunning;
     private Integer lastSelectedId;
 
+    private Stage window;
+    private final CheckMenuItem onTop = new CheckMenuItem("Always on top");
+    private Settings settings = Settings.DEFAULTS;      // as last loaded or saved
+    /** Saves a moment after the last change, so dragging a slider doesn't write the file over and over. */
+    private final PauseTransition settingsSave = new PauseTransition(Duration.seconds(1));
+
     @Override
     public void init() {
         try {
@@ -181,6 +192,7 @@ public final class PadLabApp extends Application {
 
     @Override
     public void start(Stage stage) {
+        window = stage;
         Application.setUserAgentStylesheet(new PrimerDark().getUserAgentStylesheet());
 
         // Integrated title bar: the app draws the header, the OS keeps its window buttons.
@@ -216,15 +228,83 @@ public final class PadLabApp extends Application {
 
         stage.setTitle("PadLab — controller tester");
         stage.getIcons().setAll(AppInfo.icons());
-        stage.setScene(new Scene(root, 1140, 660));
-        stage.setMinWidth(900);
-        stage.setMinHeight(500);
+        stage.setScene(new Scene(root, Settings.DEFAULTS.width(), Settings.DEFAULTS.height()));
+        stage.setMinWidth(Settings.MIN_WIDTH);
+        stage.setMinHeight(Settings.MIN_HEIGHT);
+        loadSettings();
         stage.show();
     }
 
     @Override
     public void stop() {
+        saveSettings();
         if (service != null) service.close();
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    /** Applies the saved settings and starts watching for changes. Call it before showing the window. */
+    private void loadSettings() {
+        try {
+            settings = Settings.load(Settings.file());
+        } catch (IOException e) {
+            System.err.println("Could not read the settings: " + e);
+        }
+        Settings s = settings;
+        if (s.width() != Settings.DEFAULTS.width() || s.height() != Settings.DEFAULTS.height()) {
+            // The screen may be smaller than the one it was on last time
+            Rectangle2D screen = Screen.getPrimary().getVisualBounds();
+            window.setWidth(Math.min(s.width(), Math.max(Settings.MIN_WIDTH, screen.getWidth())));
+            window.setHeight(Math.min(s.height(), Math.max(Settings.MIN_HEIGHT, screen.getHeight())));
+        }
+        window.setMaximized(s.maximized());
+        onTop.setSelected(s.alwaysOnTop());
+        deadzone.setValue(s.deadZone());
+        graphSeconds.setValue(s.graphSeconds());
+        zoomButton.setSelected(s.graphZoom());
+        lowMotor.setValue(s.lowMotor());
+        highMotor.setValue(s.highMotor());
+        (switch (s.view()) {
+            case CONTROLLER -> controllerButton;
+            case GRAPH -> graphButton;
+            case RAW -> rawButton;
+        }).setSelected(true);
+        wantedTab = tabs.getTabs().get(s.tab().ordinal());      // selected once a controller has it
+
+        settingsSave.setOnFinished(e -> saveSettings());
+        for (ObservableValue<?> v : List.of(window.widthProperty(), window.heightProperty(), window.maximizedProperty(),
+                onTop.selectedProperty(), deadzone.valueProperty(), graphSeconds.valueProperty(),
+                zoomButton.selectedProperty(), lowMotor.valueProperty(), highMotor.valueProperty(),
+                controllerButton.selectedProperty(), graphButton.selectedProperty(), rawButton.selectedProperty(),
+                tabs.getSelectionModel().selectedItemProperty())) {
+            v.addListener((obs, was, now) -> settingsSave.playFromStart());
+        }
+    }
+
+    private Settings currentSettings() {
+        // The size to go back to, not that of the whole screen
+        boolean normal = !window.isMaximized() && !window.isFullScreen() && !window.isIconified();
+        // Devices that aren't gamepads always show the raw view; that wasn't chosen
+        Toggle shown = rawOnly.get() ? viewBeforeRaw : controllerButton.getToggleGroup().getSelectedToggle();
+        return new Settings(normal ? window.getWidth() : settings.width(), normal ? window.getHeight() : settings.height(),
+                window.isMaximized(), onTop.isSelected(),
+                shown == graphButton ? Settings.View.GRAPH : shown == rawButton ? Settings.View.RAW : Settings.View.CONTROLLER,
+                Settings.SideTab.values()[tabs.getTabs().indexOf(wantedTab)],
+                deadzone.getValue(), graphSeconds.getValue(), zoomButton.isSelected(),
+                lowMotor.getValue(), highMotor.getValue());
+    }
+
+    private void saveSettings() {
+        if (window == null) return;
+        settingsSave.stop();
+        Settings now = currentSettings();
+        if (now.equals(settings)) return;
+        try {
+            now.save(Settings.file());
+            settings = now;
+        } catch (IOException e) {
+            System.err.println("Could not save the settings: " + e);
+        }
     }
 
     // ------------------------------------------------------------------ layout
@@ -306,7 +386,6 @@ public final class PadLabApp extends Application {
         raw.setAccelerator(new KeyCodeCombination(KeyCode.I, KeyCombination.SHORTCUT_DOWN));
         raw.selectedProperty().bindBidirectional(rawButton.selectedProperty());
         raw.disableProperty().bind(rawOnly);
-        CheckMenuItem onTop = new CheckMenuItem("Always on top");
         onTop.selectedProperty().addListener((obs, was, now) -> stage.setAlwaysOnTop(now));
         MenuItem fullScreen = item("Full screen", new KeyCodeCombination(KeyCode.F11),
                 () -> stage.setFullScreen(!stage.isFullScreen()));
@@ -366,8 +445,8 @@ public final class PadLabApp extends Application {
             }
         });
 
-        graphSeconds.getItems().setAll(2, 5, 10, 20);
-        graphSeconds.setValue(5);
+        graphSeconds.getItems().setAll(Settings.GRAPH_SECONDS);
+        graphSeconds.setValue(Settings.DEFAULTS.graphSeconds());
         graphSeconds.setConverter(new StringConverter<>() {
             @Override
             public String toString(Integer s) {
@@ -524,7 +603,12 @@ public final class PadLabApp extends Application {
                 labelled("Low-frequency motor", lowMotor), labelled("High-frequency motor", highMotor),
                 new HBox(8, rumble, triggers), rumbleResult);
 
+        // In the order of Settings.SideTab
         tabs.getTabs().setAll(sticksTab, buttonsTab, motionTab, touchpadTab, rumbleTab);
+        wantedTab = sticksTab;
+        tabs.getSelectionModel().selectedItemProperty().addListener((obs, was, now) -> {
+            if (!leavingTab) wantedTab = now;
+        });
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         tabs.getStyleClass().add(Styles.DENSE);   // compact headers, so all five tabs fit side by side
         tabs.setPrefWidth(380);
@@ -563,15 +647,23 @@ public final class PadLabApp extends Application {
 
     /** Switches to a tab, unless the selected controller doesn't have what it shows. */
     private void show(Tab tab) {
-        if (!tab.isDisable()) tabs.getSelectionModel().select(tab);
+        if (tab.isDisable()) return;
+        wantedTab = tab;
+        tabs.getSelectionModel().select(tab);
     }
 
-    /** Greys out Motion and Touchpad for controllers without them, leaving them if they were open. */
+    /**
+     * Greys out Motion and Touchpad for controllers without them. If one was open, shows another
+     * tab until there's a controller that has it.
+     */
     private void updateTabs(GamepadState s) {
         motionTab.setDisable(s == null || s.motion() == null);
         touchpadTab.setDisable(s == null || s.touchpads() == 0);
-        if (tabs.getSelectionModel().getSelectedItem().isDisable()) {
-            tabs.getSelectionModel().select(sticksTab);
+        Tab tab = wantedTab.isDisable() ? sticksTab : wantedTab;
+        if (tabs.getSelectionModel().getSelectedItem() != tab) {
+            leavingTab = true;
+            tabs.getSelectionModel().select(tab);
+            leavingTab = false;
         }
     }
 
