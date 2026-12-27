@@ -27,7 +27,8 @@ What it does today:
 - Mapping wizard (Ctrl+M): teaches SDL a controller it doesn't know, or fixes a wrong mapping.
   It lights up each control in turn and waits for you to press it, works out triggers,
   reversed axes and D-pads by itself, and lets you try the result before saving. Every other
-  test then works with the controller. See [Mappings](#mappings)
+  test then works with the controller. See
+  [Settings and mappings](#settings-and-mappings)
 - 3-second stick drift test that suggests a dead zone for each stick: the drift it measured
   plus 3 points, at least 5%. "Copy dead zones" copies them as percentages and raw axis
   values for a game's settings. Above 25% it suggests none and says the stick is too far off
@@ -48,6 +49,8 @@ What it does today:
   live rotation rates and acceleration, plus a 3D view of the controller's orientation.
   Gravity keeps tilt accurate; yaw drifts slowly and has a reset button
 - Touchpad (PlayStation): each finger drawn on the controller, with position and pressure
+- Remembers the window size, view, tab, dead zone, graph options, rumble strengths and
+  "Always on top" between runs. See [Settings and mappings](#settings-and-mappings)
 - Integrated title bar (JavaFX `StageStyle.EXTENDED` + `HeaderBar`) with File,
   Controller, View and Help menus; on macOS the menus go to the system menu bar
 - Side panel in tabs: Sticks, Buttons, Motion, Touchpad and Rumble. Motion and
@@ -66,9 +69,9 @@ Linux, controllers that use the kernel driver (evdev) get kernel timestamps. Oth
 drivers are timestamped when SDL reads them, so PadLab polls every 0.25 ms during the
 measurement to keep those timestamps close to when each report arrived.
 
-### Mappings
+### Settings and mappings
 
-PadLab keeps the mappings you make in `gamecontrollerdb.txt`, one per line in SDL's own format:
+PadLab keeps its files in one folder:
 
 | System | Folder |
 |---|---|
@@ -76,7 +79,11 @@ PadLab keeps the mappings you make in `gamecontrollerdb.txt`, one per line in SD
 | macOS | `~/Library/Application Support/PadLab` |
 | Windows | `%APPDATA%\PadLab` |
 
-It loads them at startup, and uses them for every controller of the same model. Lines from the
+`settings.properties` holds what PadLab remembers between runs. It's saved a second after a
+change and when PadLab closes. Delete it while PadLab is closed to go back to the defaults.
+
+`gamecontrollerdb.txt` holds the mappings you make, one per line in SDL's own format. PadLab
+loads them at startup, and uses them for every controller of the same model. Lines from the
 community [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) work there too.
 In the Controller menu, "Copy mapping" copies the one in use, for games and tools that take SDL
 mappings, for example in the `SDL_GAMECONTROLLERCONFIG` environment variable, and "Forget my
@@ -226,6 +233,8 @@ src/main/java/dev/padlab/
   Binding.java         one raw input, as a mapping refers to it
   MappingKey.java      which devices a mapping is for, and SDL's text format
   MappingFile.java     the mappings kept between runs
+  Settings.java        what else is kept between runs, and its file
+  SettingsFolder.java  where those files are on each system
   sdl/Sdl3.java        hand-written FFM bindings for the SDL3 functions used
   sdl/BuiltInSdl.java  address lookup for SDL3 linked into native builds
   sdl/SdlLinkage.java  build-time switch for the linked-in path
